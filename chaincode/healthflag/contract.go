@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
@@ -44,6 +47,8 @@ const (
 	prefixObs  = "obs:"
 	prefixLog  = "log:"
 	keyConfig  = "config"
+
+	ObservationsCollection = "healthObservations"
 )
 
 // Config holds the thresholds every endorsing peer applies identically.
@@ -93,20 +98,26 @@ type Observation struct {
 	TxID          string `json:"txId"`
 }
 
+type observationMeasurement struct {
+	WindowSeconds int `json:"windowSeconds"`
+	TxCount       int `json:"txCount"`
+	TimeoutCount  int `json:"timeoutCount"`
+	FailureCount  int `json:"failureCount"`
+	P95LatencyMs  int `json:"p95LatencyMs"`
+}
+
 // BankFlag is the shared flag switches route on.
 type BankFlag struct {
-	BankID        string      `json:"bankId"`
-	Status        string      `json:"status"`
-	Since         int64       `json:"since"` // transaction timestamp of this change, unix seconds
-	Seq           int         `json:"seq"`
-	ProposedBy    string      `json:"proposedBy"`
-	Reason        string      `json:"reason"`
-	Mode          string      `json:"mode"`
-	HoldMs        int         `json:"holdMs"`
-	ProbeShareBps int         `json:"probeShareBps"`
-	SwitchObs     Observation `json:"switchObs"`
-	OperatorObs   Observation `json:"operatorObs"`
-	TxID          string      `json:"txId"`
+	BankID        string `json:"bankId"`
+	Status        string `json:"status"`
+	Since         int64  `json:"since"` // transaction timestamp of this change, unix seconds
+	Seq           int    `json:"seq"`
+	ProposedBy    string `json:"proposedBy"`
+	Reason        string `json:"reason"`
+	Mode          string `json:"mode"`
+	HoldMs        int    `json:"holdMs"`
+	ProbeShareBps int    `json:"probeShareBps"`
+	TxID          string `json:"txId"`
 }
 
 // ---- pure rules -------------------------------------------------------------
@@ -190,6 +201,28 @@ func putJSON(ctx contractapi.TransactionContextInterface, key string, v interfac
 		return err
 	}
 	return ctx.GetStub().PutState(key, raw)
+}
+
+func getPrivateJSON(ctx contractapi.TransactionContextInterface, collection, key string, out interface{}) (bool, error) {
+	raw, err := ctx.GetStub().GetPrivateData(collection, key)
+	if err != nil {
+		return false, fmt.Errorf("failed to read private %s: %v", key, err)
+	}
+	if raw == nil {
+		return false, nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return false, fmt.Errorf("corrupt private record at %s: %v", key, err)
+	}
+	return true, nil
+}
+
+func putPrivateJSON(ctx contractapi.TransactionContextInterface, collection, key string, v interface{}) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return ctx.GetStub().PutPrivateData(collection, key, raw)
 }
 
 func (c *HealthContract) loadConfig(ctx contractapi.TransactionContextInterface) (Config, error) {
@@ -343,10 +376,10 @@ func (c *HealthContract) SetBankMode(ctx contractapi.TransactionContextInterface
 	return c.writeFlag(ctx, &flag)
 }
 
-// SubmitObservation records what the calling org measured for a bank over its
-// latest window. Only a switch or the network operator may call it; each keeps
-// its own latest observation per bank.
-func (c *HealthContract) SubmitObservation(ctx contractapi.TransactionContextInterface, bankID string, windowSeconds int, txCount int, timeoutCount int, failureCount int, p95LatencyMs int) error {
+// SubmitObservation records the caller's latest measurement in the collection
+// shared only by the switch and network operator. The measurement is transient
+// input, so it is not exposed in the public transaction payload.
+func (c *HealthContract) SubmitObservation(ctx contractapi.TransactionContextInterface, bankID string) error {
 	msp, err := callerMSP(ctx)
 	if err != nil {
 		return err
@@ -357,19 +390,39 @@ func (c *HealthContract) SubmitObservation(ctx contractapi.TransactionContextInt
 	if _, err := c.loadBank(ctx, bankID); err != nil {
 		return err
 	}
-	if windowSeconds < 1 || txCount < 0 || timeoutCount < 0 || failureCount < 0 || p95LatencyMs < 0 {
+	transient, err := ctx.GetStub().GetTransient()
+	if err != nil {
+		return fmt.Errorf("cannot read transient observation: %v", err)
+	}
+	raw := transient["observation"]
+	if len(raw) == 0 {
+		return fmt.Errorf("transient observation is required")
+	}
+	var measurement observationMeasurement
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&measurement); err != nil {
+		return fmt.Errorf("invalid transient observation: %v", err)
+	}
+	if err := dec.Decode(new(interface{})); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("invalid transient observation: multiple JSON values")
+		}
+		return fmt.Errorf("invalid transient observation: %v", err)
+	}
+	if measurement.WindowSeconds < 1 || measurement.TxCount < 0 || measurement.TimeoutCount < 0 || measurement.FailureCount < 0 || measurement.P95LatencyMs < 0 {
 		return fmt.Errorf("windowSeconds must be positive and counts non-negative")
 	}
-	if timeoutCount+failureCount > txCount {
-		return fmt.Errorf("timeouts plus failures (%d) exceed payments observed (%d)", timeoutCount+failureCount, txCount)
+	if measurement.TimeoutCount+measurement.FailureCount > measurement.TxCount {
+		return fmt.Errorf("timeouts plus failures (%d) exceed payments observed (%d)", measurement.TimeoutCount+measurement.FailureCount, measurement.TxCount)
 	}
 	now, err := txTime(ctx)
 	if err != nil {
 		return err
 	}
-	return putJSON(ctx, prefixObs+bankID+":"+msp, Observation{
-		BankID: bankID, ObserverMSP: msp, WindowSeconds: windowSeconds, TxCount: txCount,
-		TimeoutCount: timeoutCount, FailureCount: failureCount, P95LatencyMs: p95LatencyMs,
+	return putPrivateJSON(ctx, ObservationsCollection, prefixObs+bankID+":"+msp, Observation{
+		BankID: bankID, ObserverMSP: msp, WindowSeconds: measurement.WindowSeconds, TxCount: measurement.TxCount,
+		TimeoutCount: measurement.TimeoutCount, FailureCount: measurement.FailureCount, P95LatencyMs: measurement.P95LatencyMs,
 		RecordedAt: now, TxID: ctx.GetStub().GetTxID(),
 	})
 }
@@ -417,7 +470,7 @@ func (c *HealthContract) ProposeFlag(ctx contractapi.TransactionContextInterface
 			msp string
 			out *Observation
 		}{{"switch", msp, &swObs}, {"network operator", OperatorMSP, &opObs}} {
-			ok, err := getJSON(ctx, prefixObs+bankID+":"+e.msp, e.out)
+			ok, err := getPrivateJSON(ctx, ObservationsCollection, prefixObs+bankID+":"+e.msp, e.out)
 			if err != nil {
 				return nil, err
 			}
@@ -478,7 +531,7 @@ func (c *HealthContract) ProposeFlag(ctx contractapi.TransactionContextInterface
 	next := BankFlag{
 		BankID: bankID, Status: status, Since: now, Seq: flag.Seq + 1, ProposedBy: msp, Reason: reason,
 		Mode: bank.Mode, HoldMs: bank.HoldMs, ProbeShareBps: cfg.ProbeShareBps,
-		SwitchObs: swObs, OperatorObs: opObs, TxID: ctx.GetStub().GetTxID(),
+		TxID: ctx.GetStub().GetTxID(),
 	}
 	if err := c.writeFlag(ctx, &next); err != nil {
 		return nil, err
@@ -537,8 +590,15 @@ func (c *HealthContract) GetBank(ctx contractapi.TransactionContextInterface, ba
 
 // GetObservation returns the latest observation an org recorded for a bank.
 func (c *HealthContract) GetObservation(ctx contractapi.TransactionContextInterface, bankID string, observerMSP string) (*Observation, error) {
+	msp, err := callerMSP(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if msp != SwitchMSP && msp != OperatorMSP {
+		return nil, fmt.Errorf("health observations are private to %s and %s", SwitchMSP, OperatorMSP)
+	}
 	var o Observation
-	ok, err := getJSON(ctx, prefixObs+bankID+":"+observerMSP, &o)
+	ok, err := getPrivateJSON(ctx, ObservationsCollection, prefixObs+bankID+":"+observerMSP, &o)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy ClearChain's contracts with their endorsement policies.
 #
-#   tools/deploy-contracts.sh                 deploy all three
+#   tools/deploy-contracts.sh                 deploy all four
 #   tools/deploy-contracts.sh settlement      deploy one
 #
 # Each contract is installed only on the lite peers of the orgs that endorse it
@@ -30,8 +30,9 @@ deploy() { # name, install orgs, policy, [collections config]
 want=${1:-all}
 rc=0
 if [ "$want" = all ] || [ "$want" = healthflag ]; then
-  # A flag change needs the switch that measured it and the network operator.
-  deploy healthflag "1 2" "AND('SwitchOrgMSP.peer','NPCIOrgMSP.peer')" || rc=1
+  # Measurements are private to the switch and network operator; flags stay public.
+  deploy healthflag "1 2" "AND('SwitchOrgMSP.peer','NPCIOrgMSP.peer')" \
+    ../chaincode/healthflag/collections_config.json || rc=1
 fi
 if [ "$want" = all ] || [ "$want" = settlement ]; then
   # A merchant payout needs the aggregator and its sponsor bank, which hold the

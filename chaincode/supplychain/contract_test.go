@@ -302,6 +302,44 @@ func TestCannotPassDownMoreThanOwed(t *testing.T) {
 	w.wantErr(err, "already has a place in chain")
 }
 
+func TestChainSupportsMoreThanThreeSupplierTiers(t *testing.T) {
+	w := setup(t)
+	t4 := who{"BankBOrgMSP", "x509::CN=User4@bankb"}
+	t5 := who{"BankAOrgMSP", "x509::CN=User4@banka"}
+	w.must(w.cc.RegisterParty(w.as(t4, 0, ""), "TIER4", "Tier Four", RoleSupplier, "UDYAM-MH-12-0000004", ClassSmall, "BANKB", hashA))
+	w.must(w.cc.RegisterParty(w.as(t5, 0, ""), "TIER5", "Tier Five", RoleSupplier, "UDYAM-MH-12-0000005", ClassMicro, "BANKA", hashA))
+
+	_, err := w.cc.CreateChain(w.as(buyerUser, 1_000_000, "INV-1"), "CH-N", "OB1", "TIER1", t0, 30, t0+30*day)
+	w.must(err)
+	for _, step := range []struct {
+		debtor, approver                  who
+		creditorID, obligationID, invoice string
+		amount                            int64
+	}{
+		{t1User, buyerUser, "TIER2", "OB2", "INV-2", 900_000},
+		{t2User, t1User, "TIER3", "OB3", "INV-3", 800_000},
+		{t3User, t2User, "TIER4", "OB4", "INV-4", 700_000},
+		{t4, t3User, "TIER5", "OB5", "INV-5", 600_000},
+	} {
+		_, err = w.cc.RegisterObligation(w.as(step.debtor, step.amount, step.invoice),
+			step.obligationID, "CH-N", step.creditorID, t0, 30, t0+30*day)
+		w.must(err)
+		_, err = w.cc.ApproveObligation(w.as(step.approver, 0, ""), step.obligationID)
+		w.must(err)
+	}
+
+	view, err := w.cc.GetChain(w.as(buyerUser, 0, ""), "CH-N")
+	w.must(err)
+	if len(view.Obligations) != 5 || view.Obligations[4].Level != 5 || view.Obligations[4].CreditorID != "TIER5" {
+		t.Fatalf("expected a five-tier chain, got %+v", view.Obligations)
+	}
+	chain, err := w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH-N", "UTR-N")
+	w.must(err)
+	if chain.Status != ChainReleased || len(chain.CreditedParties) != 5 {
+		t.Fatalf("expected all five supplier tiers to be credited, got %+v", chain)
+	}
+}
+
 func TestReleasePaysEveryApprovedTierInOneTransaction(t *testing.T) {
 	w := setup(t)
 	w.chain()

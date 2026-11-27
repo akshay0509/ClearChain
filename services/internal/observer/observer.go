@@ -5,14 +5,17 @@ package observer
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log"
-	"strconv"
 	"sync"
 	"time"
 
 	"clearchain/services/internal/fabric"
 	"clearchain/services/internal/flagcache"
 	"clearchain/services/internal/health"
+
+	"github.com/hyperledger/fabric-gateway/pkg/client"
 )
 
 // Report is what the observer measured for one bank in one tick.
@@ -69,9 +72,34 @@ func (o *Observer) Run(ctx context.Context) error {
 			wg.Add(1)
 			go func(r *Report, windowSec int) {
 				defer wg.Done()
-				_, err := contract.SubmitTransaction("SubmitObservation", r.Bank,
-					strconv.Itoa(windowSec), strconv.Itoa(r.Stats.TxCount), strconv.Itoa(r.Stats.TimeoutCount),
-					strconv.Itoa(r.Stats.FailureCount), strconv.Itoa(r.Stats.P95LatencyMs))
+				payload, err := json.Marshal(struct {
+					WindowSeconds int `json:"windowSeconds"`
+					TxCount       int `json:"txCount"`
+					TimeoutCount  int `json:"timeoutCount"`
+					FailureCount  int `json:"failureCount"`
+					P95LatencyMs  int `json:"p95LatencyMs"`
+				}{
+					WindowSeconds: windowSec,
+					TxCount:       r.Stats.TxCount,
+					TimeoutCount:  r.Stats.TimeoutCount,
+					FailureCount:  r.Stats.FailureCount,
+					P95LatencyMs:  r.Stats.P95LatencyMs,
+				})
+				if err != nil {
+					log.Printf("observer[%s]: encode observation for %s failed: %v", o.Org, r.Bank, err)
+					return
+				}
+				_, commit, err := contract.SubmitAsync("SubmitObservation",
+					client.WithArguments(r.Bank),
+					client.WithTransient(map[string][]byte{"observation": payload}))
+				if err == nil {
+					status, statusErr := commit.Status()
+					if statusErr != nil {
+						err = statusErr
+					} else if !status.Successful {
+						err = fmt.Errorf("transaction %s failed validation: %s", status.TransactionID, status.Code)
+					}
+				}
 				if err != nil {
 					log.Printf("observer[%s]: submit observation for %s failed: %v", o.Org, r.Bank, err)
 					return

@@ -6,3 +6,4 @@ chaincode/*/vendor/
 # Chaincode packages built at deploy time
 chaincode/*/*.tar.gz
 clearchain-test-network/*.tar.gz
+drunix/

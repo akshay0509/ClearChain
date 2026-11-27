@@ -18,6 +18,8 @@ import (
 type fakeStub struct {
 	shim.ChaincodeStubInterface
 	state     map[string][]byte
+	private   map[string][]byte
+	transient map[string][]byte
 	now       int64
 	txID      string
 	eventName string
@@ -26,7 +28,17 @@ type fakeStub struct {
 
 func (s *fakeStub) GetState(key string) ([]byte, error) { return s.state[key], nil }
 func (s *fakeStub) PutState(key string, v []byte) error { s.state[key] = v; return nil }
-func (s *fakeStub) GetTxID() string                     { return s.txID }
+func (s *fakeStub) GetTransient() (map[string][]byte, error) {
+	return s.transient, nil
+}
+func (s *fakeStub) GetPrivateData(collection, key string) ([]byte, error) {
+	return s.private[collection+"|"+key], nil
+}
+func (s *fakeStub) PutPrivateData(collection, key string, v []byte) error {
+	s.private[collection+"|"+key] = v
+	return nil
+}
+func (s *fakeStub) GetTxID() string { return s.txID }
 func (s *fakeStub) GetTxTimestamp() (*timestamppb.Timestamp, error) {
 	return &timestamppb.Timestamp{Seconds: s.now}, nil
 }
@@ -75,7 +87,7 @@ type fakeCtx struct {
 	id   *fakeID
 }
 
-func (c *fakeCtx) GetStub() shim.ChaincodeStubInterface   { return c.stub }
+func (c *fakeCtx) GetStub() shim.ChaincodeStubInterface  { return c.stub }
 func (c *fakeCtx) GetClientIdentity() cid.ClientIdentity { return c.id }
 
 // world is one ledger that different orgs transact against at a moving clock.
@@ -87,7 +99,7 @@ type world struct {
 }
 
 func newWorld(t *testing.T) *world {
-	return &world{t: t, stub: &fakeStub{state: map[string][]byte{}, now: 1_000_000}, cc: &HealthContract{}}
+	return &world{t: t, stub: &fakeStub{state: map[string][]byte{}, private: map[string][]byte{}, now: 1_000_000}, cc: &HealthContract{}}
 }
 
 func (w *world) as(msp string) *fakeCtx {
@@ -126,8 +138,21 @@ func (w *world) status(bank string) string {
 // observe records the same measurement from both the switch and the operator.
 func (w *world) observe(bank string, tx, timeouts, failures, p95 int) {
 	w.t.Helper()
-	w.must(w.cc.SubmitObservation(w.as(SwitchMSP), bank, 10, tx, timeouts, failures, p95))
-	w.must(w.cc.SubmitObservation(w.as(OperatorMSP), bank, 10, tx, timeouts, failures, p95))
+	w.must(w.submitObservation(SwitchMSP, bank, 10, tx, timeouts, failures, p95))
+	w.must(w.submitObservation(OperatorMSP, bank, 10, tx, timeouts, failures, p95))
+}
+
+func (w *world) submitObservation(msp, bank string, window, tx, timeouts, failures, p95 int) error {
+	w.t.Helper()
+	raw, err := json.Marshal(observationMeasurement{
+		WindowSeconds: window, TxCount: tx, TimeoutCount: timeouts, FailureCount: failures, P95LatencyMs: p95,
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.stub.transient = map[string][]byte{"observation": raw}
+	defer func() { w.stub.transient = nil }()
+	return w.cc.SubmitObservation(w.as(msp), bank)
 }
 
 func setup(t *testing.T) *world {
@@ -177,22 +202,40 @@ func TestRegisterBank(t *testing.T) {
 func TestObservationAccess(t *testing.T) {
 	w := setup(t)
 	// The bank being measured cannot report on itself.
-	w.wantErr(w.cc.SubmitObservation(w.as("BankBOrgMSP"), "BANKB", 10, 100, 0, 0, 100), "only a switch")
-	w.wantErr(w.cc.SubmitObservation(w.as(SwitchMSP), "NOBANK", 10, 100, 0, 0, 100), "not registered")
-	w.wantErr(w.cc.SubmitObservation(w.as(SwitchMSP), "BANKB", 10, 10, 8, 8, 100), "exceed payments observed")
-	w.must(w.cc.SubmitObservation(w.as(SwitchMSP), "BANKB", 10, 100, 1, 0, 100))
+	w.wantErr(w.submitObservation("BankBOrgMSP", "BANKB", 10, 100, 0, 0, 100), "only a switch")
+	w.wantErr(w.submitObservation(SwitchMSP, "NOBANK", 10, 100, 0, 0, 100), "not registered")
+	w.wantErr(w.submitObservation(SwitchMSP, "BANKB", 10, 10, 8, 8, 100), "exceed payments observed")
+	w.must(w.submitObservation(SwitchMSP, "BANKB", 10, 100, 1, 0, 100))
+	if _, ok := w.stub.state[prefixObs+"BANKB:"+SwitchMSP]; ok {
+		t.Fatal("observation was written to public world state")
+	}
+	if _, ok := w.stub.private[ObservationsCollection+"|"+prefixObs+"BANKB:"+SwitchMSP]; !ok {
+		t.Fatal("observation was not written to the private collection")
+	}
+	_, err := w.cc.GetObservation(w.as("BankBOrgMSP"), "BANKB", SwitchMSP)
+	w.wantErr(err, "private to")
+	got, err := w.cc.GetObservation(w.as(SwitchMSP), "BANKB", SwitchMSP)
+	w.must(err)
+	if got.TxCount != 100 || got.TimeoutCount != 1 {
+		t.Fatalf("unexpected private observation: %+v", got)
+	}
+}
+
+func TestObservationRequiresTransientInput(t *testing.T) {
+	w := setup(t)
+	w.wantErr(w.cc.SubmitObservation(w.as(SwitchMSP), "BANKB"), "transient observation is required")
 }
 
 func TestDegradeNeedsBothObservers(t *testing.T) {
 	w := setup(t)
 
 	// Only the switch sees trouble: no operator observation at all.
-	w.must(w.cc.SubmitObservation(w.as(SwitchMSP), "BANKB", 10, 100, 30, 0, 4000))
+	w.must(w.submitObservation(SwitchMSP, "BANKB", 10, 100, 30, 0, 4000))
 	_, err := w.cc.ProposeFlag(w.as(SwitchMSP), "BANKB", StatusDegraded, "timeouts")
 	w.wantErr(err, "no network operator observation")
 
 	// The operator has measured, and sees a healthy bank: the switch is overruled.
-	w.must(w.cc.SubmitObservation(w.as(OperatorMSP), "BANKB", 10, 100, 0, 0, 150))
+	w.must(w.submitObservation(OperatorMSP, "BANKB", 10, 100, 0, 0, 150))
 	_, err = w.cc.ProposeFlag(w.as(SwitchMSP), "BANKB", StatusDegraded, "timeouts")
 	w.wantErr(err, "network operator's observation does not show")
 	if got := w.status("BANKB"); got != StatusHealthy {
@@ -200,11 +243,14 @@ func TestDegradeNeedsBothObservers(t *testing.T) {
 	}
 
 	// The operator agrees: the flag changes and an event is emitted.
-	w.must(w.cc.SubmitObservation(w.as(OperatorMSP), "BANKB", 10, 100, 25, 0, 3800))
+	w.must(w.submitObservation(OperatorMSP, "BANKB", 10, 100, 25, 0, 3800))
 	f, err := w.cc.ProposeFlag(w.as(SwitchMSP), "BANKB", StatusDegraded, "timeouts")
 	w.must(err)
-	if f.Status != StatusDegraded || f.Seq != 1 || f.OperatorObs.TimeoutCount != 25 {
+	if f.Status != StatusDegraded || f.Seq != 1 {
 		t.Fatalf("unexpected flag: %+v", f)
+	}
+	if strings.Contains(string(w.stub.event), "timeoutCount") || strings.Contains(string(w.stub.event), "p95LatencyMs") {
+		t.Fatal("public flag event leaked private measurement values")
 	}
 	var ev BankFlag
 	if w.stub.eventName != EventFlagChanged || json.Unmarshal(w.stub.event, &ev) != nil || ev.Status != StatusDegraded {
@@ -231,8 +277,8 @@ func TestStaleEvidenceRejected(t *testing.T) {
 
 func TestSwitchMustHaveItsOwnEvidence(t *testing.T) {
 	w := setup(t)
-	w.must(w.cc.SubmitObservation(w.as(SwitchMSP), "BANKB", 10, 100, 0, 0, 100))
-	w.must(w.cc.SubmitObservation(w.as(OperatorMSP), "BANKB", 10, 100, 30, 0, 4000))
+	w.must(w.submitObservation(SwitchMSP, "BANKB", 10, 100, 0, 0, 100))
+	w.must(w.submitObservation(OperatorMSP, "BANKB", 10, 100, 30, 0, 4000))
 	_, err := w.cc.ProposeFlag(w.as(SwitchMSP), "BANKB", StatusDegraded, "x")
 	w.wantErr(err, "switch's own observation does not show")
 }

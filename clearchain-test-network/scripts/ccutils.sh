@@ -5,6 +5,7 @@ function installChaincode() {
   ORG=$1
   PEER=$2
   setGlobals $ORG $PEER
+  res=0
   set -x
   peer lifecycle chaincode queryinstalled --output json | jq -r 'try (.installed_chaincodes[].package_id)' | grep ^${PACKAGE_ID}$ >&log.txt
   if test $? -ne 0; then

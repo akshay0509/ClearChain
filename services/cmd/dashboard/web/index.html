@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ClearChain Dashboard</title>
+<title>ClearChain | Payment Operations</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #17202a; --muted: #5b6673; --line: #e3e7ec;
@@ -72,22 +72,105 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { color: var(--muted); padding: 10px 0; }
 .err { background: var(--bad-bg); color: var(--bad); padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; }
 code { font-family: var(--mono); font-size: 12.5px; }
+.present-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.present-card { position: relative; }
+.present-card button { width: 100%; border: 0; border-radius: 8px; padding: 10px 12px; background: var(--accent); color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.present-watch { color: var(--muted); font-size: 12.5px; min-height: 38px; }
+.actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.field { display: grid; gap: 4px; min-width: 130px; }
+.field.grow { flex: 1 1 180px; }
+input, .field select { width: 100%; font: inherit; padding: 8px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+button.primary, button.secondary, button.link-button { font: inherit; border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+button.primary { border: 0; background: var(--accent); color: #fff; font-weight: 650; }
+button.secondary { border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+button.link-button { border: 0; padding: 2px 0; background: transparent; color: var(--accent); text-decoration: underline; }
+button:disabled { opacity: .55; cursor: wait; }
+.demo-live { display: none; padding: 4px 9px; border-radius: 999px; background: var(--info-bg); color: var(--accent); font-size: 12px; font-weight: 650; }
+.demo-live.on { display: inline-block; }
+.demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.demo-cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.demo-card h2 { margin: 4px 0 7px; }
+.demo-card button { margin-top: 10px; }
+.demo-log { max-height: 330px; overflow: auto; margin: 0; padding: 12px; border-radius: 8px; background: #101923; color: #e2e8ef; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.demo-log .heading { color: #8ec5ff; font-weight: 700; }
+.account-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); }
+.account-card { border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; background: var(--panel); }
+.account-card .balance { font-size: 18px; font-weight: 700; margin: 7px 0; }
+.account-card .amounts { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }
+.flow-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.flow-step { border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-height: 100px; }
+.flow-step .step-no { color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.flow-step .step-title { font-weight: 650; }
+.flow-step .step-detail { color: var(--muted); font-size: 12.5px; margin-top: 5px; overflow-wrap: anywhere; }
+.bank-sim-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.bank-sim { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.bank-sim .actions { margin-top: 8px; align-items: center; }
+.notice { padding: 9px 11px; border-left: 3px solid var(--warn); background: var(--warn-bg); border-radius: 4px; margin-bottom: 12px; }
+.trace-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+.tree-party { margin: 8px 0; }
+.tree-children { margin-left: 18px; padding-left: 14px; border-left: 1px solid var(--line); }
+.tree-branch { margin: 8px 0; }
+.tree-edge { display:flex; flex-wrap:wrap; align-items:center; gap:7px; padding: 8px 10px; background:var(--bg); border-radius:7px; margin:6px 0; }
+.tree-edge .arrow-text { color:var(--muted); }
+.app-intro { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:4px 0 18px; }
+.app-intro h2 { font-size:24px; margin:0 0 4px; letter-spacing:-.3px; }
+.app-intro p { margin:0; max-width:760px; color:var(--muted); }
+.overview-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); }
+.overview-stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+.overview-stat .v { font-size:21px; font-weight:700; margin:5px 0 2px; }
+.module-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); }
+.module-card { display:flex; flex-direction:column; min-height:170px; }
+.module-card h3 { margin:0 0 6px; font-size:15px; }
+.module-card p { margin:0 0 14px; flex:1; color:var(--muted); font-size:13px; }
+.module-card button { align-self:flex-start; }
+.workflow { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); counter-reset:workflow; margin:12px 0; }
+.workflow-step { position:relative; border:1px solid var(--line); border-radius:8px; padding:12px; background:var(--panel); min-height:98px; }
+.workflow-step b { display:block; margin-bottom:4px; }
+.workflow-step span { color:var(--muted); font-size:12.5px; }
+.workflow-step .step-no { display:block; color:var(--accent); font:600 11px var(--mono); margin-bottom:5px; }
+.workbench { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); }
+.work-card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+.work-card h3 { margin:0 0 4px; font-size:15px; }
+.work-card .help { color:var(--muted); font-size:12.5px; margin:0 0 12px; }
+.work-card form { display:grid; gap:9px; }
+.work-card .field { min-width:0; }
+.work-card button { justify-self:start; }
+.work-result { min-height:18px; margin-top:8px; overflow-wrap:anywhere; }
+.work-result.ok { color:var(--ok); } .work-result.error { color:var(--bad); }
+.section-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.identity-note { border-left:3px solid var(--accent); background:var(--info-bg); padding:10px 12px; border-radius:5px; margin:12px 0; font-size:13px; }
+.scenario-card { display:grid; gap:14px; grid-template-columns:minmax(0,1.3fr) minmax(230px,1fr); align-items:start; }
+.scenario-card h2 { margin:0 0 4px; }
+.scenario-card ol { margin:8px 0 0; padding-left:20px; color:var(--muted); }
+.scenario-card li { margin:5px 0; }
+details.help-panel { margin-top:10px; }
+details.help-panel summary { cursor:pointer; font-weight:600; }
 @media (max-width: 640px) {
   header, nav, main { padding-left: 16px; padding-right: 16px; }
   .hop { grid-template-columns: 1fr 1fr; }
+  .present-intro { grid-template-columns: 1fr; }
+  .scenario-card { grid-template-columns:1fr; }
 }
 </style>
 </head>
 <body>
 <header>
-  <h1>ClearChain</h1>
-  <div class="who"><label for="org" class="muted">Viewing as</label><select id="org"></select></div>
+  <div>
+    <h1>ClearChain</h1>
+    <div class="small muted">Payment operations · Drunix network</div>
+  </div>
+  <div class="who"><label for="org" class="muted">Peer perspective</label><select id="org"></select></div>
+  <div class="demo-live" id="demo-live" aria-live="polite"></div>
   <div class="src" id="src"></div>
 </header>
 <nav id="tabs">
-  <button data-tab="health">Bank health &amp; routing</button>
-  <button data-tab="supply">Supply-chain payments</button>
-  <button data-tab="fraud">Fraud tracing &amp; holds</button>
+  <button data-tab="overview">Overview</button>
+  <button data-tab="payments">Payments</button>
+  <button data-tab="health">Health &amp; routing</button>
+  <button data-tab="settlement">Settlement</button>
+  <button data-tab="supply">Supply chain</button>
+  <button data-tab="fraud">Fraud &amp; recovery</button>
+  <button data-tab="present">Scenario lab</button>
 </nav>
 <main id="view"><p class="muted">Loading…</p></main>
 
@@ -132,7 +215,11 @@ const table = (head, rows, empty) => rows.length
   ? `<div class="scroll"><table><thead><tr>${head.map((h) => `<th${h.startsWith("#") ? ' class="num"' : ""}>${esc(h.replace(/^#/, ""))}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
   : `<div class="empty">${esc(empty)}</div>`;
 
-let orgs = [], current = { org: store.get("cc-org", "npci"), tab: store.get("cc-tab", "health") }, timer = null, busy = false;
+let orgs = [], current = { org: store.get("cc-org", "npci"), tab: store.get("cc-tab", "overview") }, timer = null, busy = false;
+let selectedPayment = null;
+let paymentDraftRRN = makeRRN();
+let preserveForm = false;
+let supplyMessages = {};
 
 async function getJSON(url) {
   const r = await fetch(url, { cache: "no-store" });
@@ -141,14 +228,204 @@ async function getJSON(url) {
   return body;
 }
 
+async function postJSON(url, payload) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload),
+  });
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+function makeRRN() {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return `CC${Date.now()}${bytes[0].toString(36).toUpperCase()}`.slice(0, 40);
+}
+
+function rupeesToPaise(v) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(v)) throw new Error("Enter a positive amount with up to two decimal places.");
+  const [whole, fraction = ""] = v.split(".");
+  const n = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
+  if (!Number.isSafeInteger(n) || n <= 0) throw new Error("Amount is outside the supported range.");
+  return n;
+}
+
+// ---------- operator overview and scenario lab ----------
+function viewOverview(st, switches, bankState, payments) {
+  const flags = (st.healthflag?.flag || []);
+  const degraded = flags.filter((f) => f.status === "DEGRADED").length;
+  const probing = flags.filter((f) => f.status === "PROBING").length;
+  const onlineSwitches = (switches || []).filter((s) => s.up).length;
+  const recent = (payments || []).slice(0, 5).map((p) =>
+    `<tr><td class="mono">${esc(p.rrn)}</td><td>${esc(p.payerBank)} → ${esc(p.payeeBank)}</td><td class="num">${rupees(p.amount)}</td><td>${statusPill(p.status)}</td><td>${clock(p.recordedAt)}</td></tr>`);
+  const healthSummary = degraded ? `${degraded} bank${degraded === 1 ? "" : "s"} degraded` : probing ? `${probing} bank${probing === 1 ? "" : "s"} probing` : "No active degradation";
+  const healthClass = degraded ? "bad" : probing ? "warn" : "ok";
+  return `<div class="app-intro">
+      <div><h2>Payment operations</h2><p>Monitor network health, submit a local test payment, and follow settlement, supplier obligations, and fraud recovery from committed network state.</p></div>
+      <span class="pill info">LOCAL SIMULATION · NO REAL PAYMENT RAILS</span>
+    </div>
+    <div class="overview-grid">
+      <div class="overview-stat"><div class="small muted">Switch availability</div><div class="v">${onlineSwitches} / ${(switches || []).length}</div><span class="small muted">payment switches responding</span></div>
+      <div class="overview-stat"><div class="small muted">Bank health</div><div class="v">${statusPill(degraded ? "DEGRADED" : probing ? "PROBING" : "HEALTHY")}</div><span class="small muted">${esc(healthSummary)}</span></div>
+      <div class="overview-stat"><div class="small muted">Bank simulator</div><div class="v">${bankState?.up ? "Connected" : "Unavailable"}</div><span class="small muted">${bankState?.up ? `${(bankState.banks || []).length} simulated banks` : esc(bankState?.error || "No simulator response")}</span></div>
+      <div class="overview-stat"><div class="small muted">Viewing peer data</div><div class="v">${esc(st.org.label)}</div><span class="small muted">Perspective only; not user authentication</span></div>
+    </div>
+    <h2>Work areas</h2>
+    <div class="module-grid">
+      <div class="panel module-card"><h3>Payments</h3><p>Create a test payment, let the switch choose an available instance, and inspect bank activity and the ledger record.</p><button class="primary" data-go-tab="payments">Open payments</button></div>
+      <div class="panel module-card"><h3>Health &amp; routing</h3><p>Change simulated bank behavior, observe Switch/NPCI health evidence, and see when the shared flag affects routing.</p><button class="primary" data-go-tab="health">Open health operations</button></div>
+      <div class="panel module-card"><h3>Settlement</h3><p>Review payment states, confirmed merchant payouts, float usage, reversals, and reconciliation evidence.</p><button class="primary" data-go-tab="settlement">Open settlement</button></div>
+      <div class="panel module-card"><h3>Supply chain</h3><p>Register participant identities, open an obligation chain, add downstream obligations, approve, and release a single split payment.</p><button class="primary" data-go-tab="supply" data-go-org="bankb">Open supply-chain workbench</button></div>
+      <div class="panel module-card"><h3>Fraud &amp; recovery</h3><p>Inspect traced funds, targeted account liens, case visibility, and court-ordered recovery.</p><button class="primary" data-go-tab="fraud" data-go-org="bankb">Open fraud operations</button></div>
+    </div>
+    <h2>Recent committed payments <span class="small muted">· ${esc(st.org.label)} peer database</span></h2>
+    <div class="panel">${table(["RRN", "Route", "#Amount", "Ledger status", "Recorded"], recent, "No committed payments visible from this peer yet.")}</div>
+    <details class="help-panel"><summary>What is simulated and what is committed?</summary>
+      <p class="small muted">Bank modes, balances, and account holds are local simulator state. Health flags, payment records, supply-chain obligations, approvals, and releases are written to the Drunix-backed ledger through the relevant contracts. A visible Fabric transaction ID indicates a committed transaction; the peer perspective selector only chooses which org database to inspect.</p>
+    </details>`;
+}
+
+function viewPresentation(presentation) {
+  const stages = [
+    ["01", "Health, fail-fast & switch failover", "Starts two switches, NPCI observer and bank simulator. Generates 20 payments/second, degrades Bank B, records private measurements, commits the jointly endorsed flag, proves declines happen before debit, waits through recovery probes, then checks that the surviving switch reaches the same payee bank.", "health", "Open health and routing"],
+    ["02", "Instant settlement & 100-payment burst", "See confirmed escrow trigger a float payout, 100 concurrent merchant payments, duplicate-RRN refusal, deadline reversal, float reimbursement, and file reconciliation.", "settlement", "Open Sponsor Bank settlement", "sponsorbank"],
+    ["03", "Create and settle a supplier tree", "Watch buyer, Tier-1 and Tier-2 identities create and approve obligations, then release one payment that credits all tiers in one ledger commit.", "supply", "Open Bank B supply chain", "bankb"],
+    ["04", "Trace, freeze only disputed funds, recover", "Follow two victims' money across banks. In Bank B's perspective, see the exact lien, remaining usable funds, rejected holds, and pro-rata court recovery.", "fraud", "Open Bank B fraud recovery", "bankb"],
+  ];
+  const activeStage = presentation?.running ? `Running ${presentation.name}` : presentation?.error ? `Last run failed: ${presentation.error}` : "Ready";
+  const logs = (presentation?.output || []).slice(-100);
+  const logHtml = logs.map((line) => `<div class="${line.trim().startsWith("==") ? "heading" : ""}">${esc(line)}</div>`).join("");
+  return `<div class="app-intro">
+      <div><h2>Scenario lab</h2><p>Optional, scripted simulations for a guided evaluation. The operational pages remain usable independently; running a scenario starts local test services and generates ledger activity.</p></div>
+      <span class="pill warn">SIMULATION CONTROLS</span>
+    </div>
+    <div class="notice"><b>Before starting:</b> the selected scenario starts and stops its own local simulator services. Keep the listed ports free, do not launch the pillar shell scripts separately, and do not run two scenarios at once. These are simulated banks and accounts, not real payment rails.</div>
+    <div class="panel">
+      <div class="demo-controls">
+        <button class="primary" data-run-stage="0" ${presentation?.running ? "disabled" : ""}>Run all four scenarios</button>
+        <button class="secondary" data-stop-demo="1" ${presentation?.running ? "" : "disabled"}>Stop current scenario</button>
+        <b id="present-status" aria-live="polite">${esc(activeStage)}</b>
+        <span id="present-action" class="small muted"></span>
+      </div>
+      <details open><summary>Scenario progress and command output</summary><div id="present-log" class="demo-log">${logHtml || "No scenario has run yet."}</div></details>
+    </div>
+    <div class="demo-cards">${stages.map(([n, title, detail, tab, label, perspective], index) => `<div class="panel demo-card">
+      <div class="small muted">${n} · ${index === 0 ? "2–3 min" : index === 1 ? "2–4 min" : index === 2 ? "2–3 min" : "2–3 min"}</div><h2>${esc(title)}</h2>
+      <div class="present-watch">${esc(detail)}</div>
+      <button data-go-tab="${tab}" data-go-org="${perspective || ""}">${esc(label)}</button>
+      <button class="secondary" data-run-stage="${index + 1}" ${presentation?.running ? "disabled" : ""}>Run this scenario</button>
+    </div>`).join("")}</div>
+    <div class="panel">
+      <b>What the evidence proves</b>
+      <div class="small muted" style="margin-top:6px">A displayed Fabric transaction ID and peer state are commit evidence. “Automatic switch” means failover between ClearChain switch instances when one is unavailable; it never sends the payment to a different payee bank. The UI does not claim to expose proposal-by-proposal endorsement responses or validate real-world legal/commercial inputs.</div>
+    </div>`;
+}
+
+function viewPayments(st, switches, bankState, payments, trace) {
+  const hasLiveSwitch = (switches || []).some((s) => s.up);
+  const switchOptions = `<option value="-1" selected>Automatic · first available switch</option>` + (switches || []).map((s, i) =>
+    `<option value="${i}" ${s.up ? "" : "disabled"}>${esc(s.state?.switch || `Switch ${i + 1}`)}${s.up ? "" : " · offline"}</option>`).join("");
+  const rows = (payments || []).slice(0, 30).map((p) =>
+    `<tr><td><button class="link-button" data-open-trace="1" data-rrn="${esc(p.rrn)}" data-payer="${esc(p.payerBank)}" data-payee="${esc(p.payeeBank)}">${esc(p.rrn)}</button></td>
+      <td>${esc(p.payerBank)} → ${esc(p.payeeBank)}</td><td class="num">${rupees(p.amount)}</td><td>${statusPill(p.status)}</td>
+      <td>${clock(p.recordedAt)}</td><td class="mono">${short(p.txId)}</td></tr>`);
+  const simulator = bankState?.up
+    ? `<div class="bank-sim-grid">${(bankState.banks || []).map((b) => `<div class="bank-sim">
+        <div class="trace-head"><b>${esc(b.bank)}</b>${statusPill(String(b.mode || "").toUpperCase())}</div>
+        <div class="small muted">${b.requests} requests · ${b.debits} debits · ${b.credits} credits</div>
+      </div>`).join("")}</div>`
+    : `<div class="empty">Bank simulator is unavailable${bankState?.error ? `: ${esc(bankState.error)}` : ""}.</div>`;
+  const current = selectedPayment;
+  const ledger = trace?.ledger || {};
+  const pay = ledger.payment || null;
+  const payout = ledger.payout || null;
+  const reversal = ledger.reversal || null;
+  const bankActivity = trace?.bankActivity || {};
+  const payer = bankActivity[current?.payerBank]?.record || {};
+  const payee = bankActivity[current?.payeeBank]?.record || {};
+  const switchRows = trace?.switches || switches || [];
+  let liveResult = current?.result || null;
+  let switchEvidence = null;
+  if (current?.rrn) {
+    for (const sw of switchRows) {
+      const recent = (sw.state?.recent || []).find((x) => x.rrn === current.rrn);
+      if (recent) {
+        liveResult = liveResult || recent;
+        switchEvidence = sw;
+        break;
+      }
+    }
+  }
+  const recorder = switchEvidence?.state?.settlement || {};
+  const request = current ? `<div class="panel">
+    <div class="trace-head"><div><b>Payment ${esc(current.rrn)}</b> <span class="small muted">${esc(current.payerBank)} → ${esc(current.payeeBank)} · ${rupees(current.amount ?? pay?.amount)}</span></div>
+      <button class="secondary" data-clear-trace="1">Close trace</button></div>
+    ${current.error ? `<div class="err">${esc(current.error)}</div>` : ""}
+    <div class="flow-steps">
+      <div class="flow-step"><div class="step-no">01 · REQUEST</div><div class="step-title">Sent to switch</div><div class="step-detail">${liveResult ? `${esc(liveResult.outcome)}${liveResult.reason ? ` · ${esc(liveResult.reason)}` : ""}` : current.result ? "Waiting for switch result" : "Switch keeps only recent decisions; this older result is not retained here."}</div></div>
+      <div class="flow-step"><div class="step-no">02 · ROUTING</div><div class="step-title">Local health-cache check</div><div class="step-detail">${liveResult?.routedBy ? `Sent by <b>${esc(liveResult.routedBy)}</b>${liveResult.autoSelected ? " (automatic switch selection)" : ""}<br>` : ""}Payee flag: <b>${esc(liveResult?.payeeFlag || (current.result ? "not reported" : "not retained"))}</b>${liveResult?.decisionMicros != null ? ` · ${liveResult.decisionMicros.toFixed(1)} µs decision` : ""}<br>${esc(liveResult?.reason || (current.result ? "No bank reroute: the payee bank is fixed" : "Routing result is held in switch memory, not the settlement record."))}</div></div>
+      <div class="flow-step"><div class="step-no">03 · DEBIT</div><div class="step-title">Payer bank</div><div class="step-detail">${payer.debited ? `Debited ${rupees(payer.amount || pay?.amount)}` : liveResult?.debited ? "Debit confirmed by switch" : liveResult ? "No payer debit reported" : "Waiting for bank record"}${payer.reversed ? " · reversed" : ""}</div></div>
+      <div class="flow-step"><div class="step-no">04 · CREDIT</div><div class="step-title">Payee bank</div><div class="step-detail">${payee.credited ? "Credit applied by simulator" : liveResult?.outcome === "DECLINED" ? "Not attempted: routing stopped the payment" : liveResult ? "No credit confirmation recorded" : "Waiting for bank record"}</div></div>
+      <div class="flow-step"><div class="step-no">05 · LEDGER</div><div class="step-title">${pay ? esc(pay.status) : "Settlement record"}</div><div class="step-detail">${pay ? `Committed tx ${esc(pay.txId)}<br>Recorded ${clock(pay.recordedAt)} · deadline ${clock(pay.deadlineAt)}` : liveResult?.debited ? `Switch writes this asynchronously; ${recorder.waiting || 0} queued, ${recorder.recorded || 0} recorded, ${recorder.failed || 0} failed` : "No payment record committed for this request"}</div></div>
+      <div class="flow-step"><div class="step-no">06 · OUTCOME</div><div class="step-title">${payout ? "Merchant payout" : reversal ? "Reversal" : pay?.merchantId ? "Merchant settlement" : "Payment result"}</div><div class="step-detail">${payout ? `${rupees(payout.merchantAmount)} paid · fee ${rupees(payout.fee)} · GST ${rupees(payout.gst)} · tx ${esc(payout.txId)}` : reversal ? `Reversed ${rupees(reversal.amount)} · within deadline: ${reversal.withinDeadline ? "yes" : "no"}` : pay?.merchantId ? `No payout record yet. Settlement status: ${esc(pay.status)}; the bank adapter may still be processing.` : "No merchant payout: this request has no merchant ID."}</div></div>
+    </div>
+    <div class="note" style="margin-top:12px">${pay ? `Committed ledger state is visible in ${esc(st.org.label)}'s peer database. Fabric transaction ID: <span class="mono">${esc(pay.txId)}</span>.` : "No committed settlement payment record is visible yet; a decline before debit is not written to the settlement ledger."} The dashboard does not capture per-peer endorsement proposal responses; configured endorsement policies are enforced by Fabric before commit.</div>
+    ${!trace ? `<div class="small muted">Loading bank and ledger evidence…</div>` : ""}
+  </div>` : `<div class="panel empty">Submit a test payment or select a ledger record below to inspect its real request, routing, bank and ledger evidence.</div>`;
+
+  return `<div class="notice"><b>Interactive prototype only.</b> Payments and bank modes affect the local simulator, not real bank rails. Bank behavior settings are not themselves ledger health flags; the switch and NPCI must measure, agree, and commit a flag before routing changes.</div>
+    <div class="grid">
+      <div class="panel">
+        <h2 style="margin-top:0">Submit a test payment</h2>
+        <form id="payment-form">
+          <div class="actions">
+            <label class="field grow">RRN
+              <input name="rrn" value="${esc(paymentDraftRRN)}" maxlength="40" readonly>
+            </label>
+            <button class="secondary" type="button" data-new-rrn="1">New reference</button>
+            <label class="field">Amount (₹)
+              <input name="amount" inputmode="decimal" value="1000.00" required>
+            </label>
+            <label class="field">Payer bank
+              <select name="payerBank"><option>BANKA</option><option>BANKB</option><option>SPONSORBANK</option></select>
+            </label>
+            <label class="field">Payee bank
+              <select name="payeeBank"><option>SPONSORBANK</option><option>BANKB</option><option>BANKA</option></select>
+            </label>
+            <label class="field">Payment switch
+              <select name="switch" required>${switchOptions}</select>
+            </label>
+            <label class="field">Merchant ID <span class="small muted">use SPONSORBANK for payout; e.g. M001</span>
+              <input name="merchantId" value="M001" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}">
+            </label>
+            <button class="primary" type="submit" ${hasLiveSwitch ? "" : "disabled"}>Send test payment</button>
+          </div>
+          <div class="small muted" style="margin-top:8px">Automatic chooses a responsive switch before sending. It fails over between switch instances only; it never reroutes to another bank or retries an ambiguous in-flight payment.</div>
+          <div id="payment-action" class="small muted" role="status" style="margin-top:8px"></div>
+        </form>
+      </div>
+      <div class="panel"><h2 style="margin-top:0">Bank simulator</h2>${simulator}</div>
+    </div>
+    ${request}
+    <h2>Recent committed payment records <span class="small muted">· ${esc(st.org.label)} peer database</span></h2>
+    <div class="panel">${table(["RRN", "Route", "#Amount", "Ledger status", "Recorded", "Fabric tx"], rows, "No payment records in this organization's database.")}</div>`;
+}
+
 // ---------- view 1: bank health and routing ----------
-function viewHealth(st, switches) {
+function viewHealth(st, switches, bankState) {
   const hf = st.healthflag || {};
   const banks = Object.fromEntries((hf.bank || []).map((b) => [b.bankId, b]));
   const obs = {};
-  for (const o of hf.obs || []) (obs[o.bankId] ||= {})[o.observerMsp] = o;
+  for (const o of st.healthObservations || []) (obs[o.bankId] ||= {})[o.observerMsp] = o;
   const cfg = (hf.config || [])[0];
   const flags = (hf.flag || []).slice().sort((a, b) => a.bankId.localeCompare(b.bankId));
+  const canSeeObservations = st.org.msp === "SwitchOrgMSP" || st.org.msp === "NPCIOrgMSP";
+  const observationNote = canSeeObservations
+    ? "Raw measurements are stored in the private Switch/NPCI collection; this peer has access."
+    : "Raw measurements are private to Switch and NPCI and are not present in this peer's database.";
 
   const obsLine = (o, who) => o
     ? `<dt>${who}</dt><dd>${o.txCount} payments, ${o.timeoutCount} timed out, ${o.failureCount} failed, p95 ${o.p95LatencyMs} ms <span class="muted">· ${ago(o.recordedAt)}</span></dd>`
@@ -166,22 +443,50 @@ function viewHealth(st, switches) {
       <div class="small muted" style="margin-top:6px">change #${f.seq} · tx <span class="mono">${short(f.txId)}</span></div>
     </div>`).join("");
 
+  const simulator = bankState?.up
+    ? `<div class="notice">Simulator modes only change the bank simulator. They do not set a ledger flag. Switch and NPCI observations must satisfy the contract's thresholds before a committed flag reaches switch caches.</div>
+      <div class="bank-sim-grid">${(bankState.banks || []).map((b) => `<div class="bank-sim">
+        <div class="trace-head"><b>${esc(b.bank)}</b>${statusPill(String(b.mode || "").toUpperCase())}</div>
+        <div class="small muted">${b.requests} observed requests · ${b.debits} debits · ${b.credits} credits · ${b.reversed} reversals</div>
+        <div class="actions">
+          <label class="field grow">Simulator behavior
+            <select data-bank-mode="${esc(b.bank)}">
+              <option value="healthy" ${b.mode === "healthy" ? "selected" : ""}>Healthy</option>
+              <option value="degraded" ${b.mode === "degraded" ? "selected" : ""}>Degraded (latency, failures, timeouts)</option>
+              <option value="down" ${b.mode === "down" ? "selected" : ""}>Unavailable</option>
+            </select>
+          </label>
+          <button class="secondary" data-set-bank="${esc(b.bank)}">Apply</button>
+        </div>
+      </div>`).join("")}</div>
+      <div id="bank-action" class="small muted" role="status" style="margin-top:8px"></div>`
+    : `<div class="empty">Bank simulator is unavailable${bankState?.error ? `: ${esc(bankState.error)}` : ""}.</div>`;
+
   const history = (hf.log || []).filter((l) => l.seq > 0).sort((a, b) => b.since - a.since || b.seq - a.seq).slice(0, 20).map((l) =>
     `<tr><td>${clock(l.since)}</td><td>${esc(l.bankId)}</td><td>${statusPill(l.status)}</td><td>${esc(l.reason)}</td><td class="mono">${esc(l.proposedBy)}</td></tr>`);
 
   const sw = (switches || []).map((s) => {
-    if (!s.up) return `<div class="panel"><b>${esc(s.url)}</b> <span class="pill dim">not running</span><div class="small muted">Start a switch (for example with demo-pillar1.sh) to see live routing decisions.</div></div>`;
+    if (!s.up) return `<div class="panel"><b>${esc(s.url)}</b> <span class="pill dim">not running</span><div class="small muted">No switch is responding. Start the network services or run Scenario 1 in Scenario lab to see live routing decisions.</div></div>`;
     const x = s.state, d = x.decisionMicros || {};
     const outcomes = Object.entries(x.outcomes || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${statusPill(k)} <b>${v}</b>`).join(" &nbsp; ");
+    const cache = (x.flags || []).map((f) =>
+      `${esc(f.bankId)} ${statusPill(f.status)} <span class="small muted">seq ${f.seq}</span>`).join(" &nbsp; ") || '<span class="muted">No flags loaded</span>';
+    const proposals = Object.entries(x.proposals || {}).map(([bank, p]) =>
+      `<tr><td>${esc(bank)}</td><td>${statusPill(p.status)}</td><td>${esc(p.reason)}</td><td>${p.cacheLagMs} ms</td><td>${clock(new Date(p.committedAt).getTime() / 1000)}</td></tr>`);
+    const record = x.settlement || {};
     const recent = (x.recent || []).slice(-10).reverse().map((p) =>
       `<tr><td>${new Date(p.at).toLocaleTimeString()}</td><td class="mono">${esc(p.rrn)}</td><td>${esc(p.payeeBank)} ${p.payeeFlag ? statusPill(p.payeeFlag) : ""}</td><td>${statusPill(p.outcome)}</td><td class="small">${esc(p.reason || "")}</td><td class="num">${p.debited ? "yes" : "no"}</td><td class="num">${(p.decisionMicros ?? 0).toFixed(1)}</td></tr>`);
     return `<div class="panel">
       <div class="top" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><b>${esc(x.switch)}</b><span class="small muted">${esc(s.url)}</span></div>
+      <div class="small muted">Each payment checks this switch's local cache; routing does not wait on a ledger query.</div>
+      <div style="margin:7px 0">${cache}</div>
       <div class="stats" style="margin:8px 0 10px">
         <div class="stat"><div class="v">${d.p50 ? d.p50.toFixed(1) : "—"} µs</div><div class="l">routing decision, median</div></div>
         <div class="stat"><div class="v">${d.p99 ? d.p99.toFixed(1) : "—"} µs</div><div class="l">99th percentile</div></div>
         <div class="stat"><div class="v">${d.samples ?? 0}</div><div class="l">decisions</div></div>
       </div>
+      <div class="small muted">Settlement recorder: ${record.waiting || 0} queued · ${record.recorded || 0} committed · ${record.duplicatesRefusedByLedger || 0} duplicate refusals · ${record.failed || 0} failed</div>
+      ${proposals.length ? `<div class="small muted" style="margin-top:8px">Flag proposal and cache propagation</div>${table(["Bank", "Proposed flag", "Evidence", "Cache lag", "Commit returned"], proposals, "")}` : ""}
       <div style="margin-bottom:10px">${outcomes || '<span class="muted">no payments yet</span>'}</div>
       ${table(["Time", "RRN", "Payee bank (flag)", "Outcome", "Reason", "#Debited", "#Decision µs"], recent, "No payments yet.")}
     </div>`;
@@ -206,8 +511,44 @@ function viewHealth(st, switches) {
     ${table(["RRN", "#Amount", "Reversed", "#Before deadline", "Deadline", "Float advanced"], revs, "No reversals yet.")}`;
   }
 
+  const degraded = flags.filter((f) => f.status === "DEGRADED").length;
+  const probing = flags.filter((f) => f.status === "PROBING").length;
+  const configuredSwitches = (switches || []).length;
+  const onlineSwitches = (switches || []).filter((s) => s.up).length;
+  const routingLabel = degraded
+    ? `${degraded} BANK${degraded === 1 ? "" : "S"} DEGRADED`
+    : probing
+      ? `${probing} BANK${probing === 1 ? "" : "S"} PROBING`
+      : configuredSwitches === 0
+        ? "NO SWITCH DATA"
+        : onlineSwitches === 0
+          ? "SWITCHES OFFLINE"
+          : onlineSwitches < configuredSwitches
+            ? `${onlineSwitches}/${configuredSwitches} SWITCHES ONLINE`
+            : "ROUTING READY";
+  const routingTone = degraded ? "bad" : probing ? "warn" : onlineSwitches === configuredSwitches && configuredSwitches > 0 ? "ok" : "dim";
   return `
+    <div class="app-intro">
+      <div><h2>Bank health &amp; payment routing</h2><p>Change simulated bank behavior, let Switch and NPCI observe it, then follow the committed flag into each switch's local routing cache.</p></div>
+      <span class="pill ${routingTone}">${routingLabel}</span>
+    </div>
+    <div class="panel">
+      <div class="section-head"><b>What happens when a bank is unhealthy?</b><span class="small muted">Not a manual flag toggle</span></div>
+      <div class="workflow">
+        <div class="workflow-step"><span class="step-no">01 · OBSERVE</span><b>Measure real requests</b><span>Switch and NPCI independently record timeouts, failures, volume and latency.</span></div>
+        <div class="workflow-step"><span class="step-no">02 · AGREE</span><b>Compare private evidence</b><span>Measurements are private to Switch/NPCI. Both must show the configured threshold.</span></div>
+        <div class="workflow-step"><span class="step-no">03 · COMMIT</span><b>Endorse the flag</b><span>Switch proposes a change; the chaincode validates and commits it with both orgs.</span></div>
+        <div class="workflow-step"><span class="step-no">04 · PROPAGATE</span><b>Refresh switch caches</b><span>Switches consume the committed event; payments do not wait for a ledger query.</span></div>
+        <div class="workflow-step"><span class="step-no">05 · PROTECT</span><b>Fail fast before debit</b><span>A degraded payee is declined without debiting the payer. The payee bank is not changed.</span></div>
+        <div class="workflow-step"><span class="step-no">06 · RECOVER</span><b>Probe before restoring</b><span>After cool-down, limited probe traffic must succeed before the bank returns HEALTHY.</span></div>
+      </div>
+      <div class="small muted">The controls below change only the bank simulator. After applying a mode, allow requests and observer windows to run; then submit a test payment and inspect the route and debit evidence.</div>
+      <div style="margin-top:10px"><button class="secondary" data-go-tab="payments">Open payment workbench</button> <button class="secondary" data-go-tab="present">Open optional guided scenario</button></div>
+    </div>
+    <h2>Bank simulator controls <span class="small muted">· local test environment</span></h2>
+    <div class="panel">${simulator}</div>
     <h2>Bank health flags</h2>
+    <div class="notice">${esc(observationNote)}</div>
     ${cfg ? `<div class="small muted" style="margin:-4px 0 10px">Degraded at ≥ ${cfg.timeoutRateBps / 100}% timeouts, ≥ ${cfg.failureRateBps / 100}% failures or p95 ≥ ${cfg.p95LatencyMs} ms over ≥ ${cfg.minSample} payments · cool-down ${cfg.cooldownSeconds}s · probe share ${cfg.probeShareBps / 100}% · set by NPCI</div>` : ""}
     ${flags.length ? `<div class="grid">${cards}</div>` : `<div class="panel empty">No banks registered on the health-flag contract yet.</div>`}
     <h2>Flag changes</h2>
@@ -216,6 +557,33 @@ function viewHealth(st, switches) {
     ${sw || '<div class="panel empty">No switches configured.</div>'}
     <h2>Settlement</h2>
     <div class="panel">${settle}</div>`;
+}
+
+function viewSettlement(st, payments) {
+  const s = st.settlement;
+  const pay = s?.payments || {};
+  const cnt = (k) => pay[k]?.count || 0;
+  const reversals = (s?.reversals || []).map((r) =>
+    `<tr><td class="mono">${esc(r.rrn)}</td><td>${esc(r.payerBank)}</td><td class="num">${rupees(r.amount)}</td>
+      <td>${clock(r.reversedAt)}</td><td>${r.withinDeadline ? '<span class="pill ok">within deadline</span>' : '<span class="pill bad">late</span>'}</td><td class="mono">${short(r.txId)}</td></tr>`);
+  const rows = (payments || []).slice(0, 60).map((p) =>
+    `<tr><td><button class="link-button" data-open-trace="1" data-rrn="${esc(p.rrn)}" data-payer="${esc(p.payerBank)}" data-payee="${esc(p.payeeBank)}">${esc(p.rrn)}</button></td>
+      <td>${esc(p.merchantId || "—")}</td><td>${esc(p.payerBank)} → ${esc(p.payeeBank)}</td><td class="num">${rupees(p.amount)}</td>
+      <td>${statusPill(p.status)}</td><td>${clock(p.confirmedAt || p.recordedAt)}</td><td class="mono">${short(p.txId)}</td></tr>`);
+  if (!s) return `<h2>Settlement</h2><div class="panel empty">No settlement contract data is available from ${esc(st.org.label)}'s peer database.</div>`;
+  return `<div class="note">These values are read from ${esc(st.org.label)}'s committed peer state. A payment becomes a merchant payout only after the escrow credit is confirmed; pending records remain subject to the contract deadline and reversal watcher.</div>
+    <div class="stats panel">
+      <div class="stat"><div class="v">${rupees(s.float?.total)}</div><div class="l">prefunded float · ${s.float?.lanes || 0} lanes</div></div>
+      <div class="stat"><div class="v">${s.payouts?.count || 0}</div><div class="l">merchant payouts · ${rupees(s.payouts?.merchant)} to merchants</div></div>
+      <div class="stat"><div class="v">${rupees(s.payouts?.fee)}</div><div class="l">aggregator fees · GST ${rupees(s.payouts?.gst)}</div></div>
+      <div class="stat"><div class="v">${cnt("DEBITED")}</div><div class="l">debited · awaiting confirmation</div></div>
+      <div class="stat"><div class="v">${cnt("PAID_OUT")} / ${cnt("REIMBURSED")}</div><div class="l">paid out / float reimbursed</div></div>
+      <div class="stat"><div class="v">${cnt("REVERSED")}</div><div class="l">reversed</div></div>
+    </div>
+    <h2>Payment records</h2>
+    <div class="panel">${table(["RRN", "Merchant", "Route", "#Gross", "Settlement state", "Confirmed / recorded", "Fabric tx"], rows, "No payment records yet.")}</div>
+    <h2>Recent auto-reversals</h2>
+    <div class="panel">${table(["RRN", "Payer", "#Amount", "Reversed", "Deadline", "Fabric tx"], reversals, "No reversals recorded.")}</div>`;
 }
 
 // ---------- view 2: supply-chain payments ----------
@@ -229,7 +597,30 @@ function deadline(o) {
   return left <= 3 ? { flag: "DUE_SOON", text: `${left} day(s) left`, cls: "warn" } : { flag: "OK", text: `${left} days left`, cls: "ok" };
 }
 
-function viewSupply(st) {
+function localDate(daysFromNow = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromNow);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function dateToUnix(value) {
+  const ms = Date.parse(`${value}T12:00:00Z`);
+  if (!Number.isFinite(ms)) throw new Error("Choose a valid date.");
+  return Math.floor(ms / 1000);
+}
+
+function identityOptions(identities, preferred = "") {
+  return `<option value="">Choose local signing certificate</option>${(identities || []).map((i) =>
+    `<option value="${esc(i.id)}" ${i.id === preferred ? "selected" : ""} ${i.available ? "" : "disabled"}>${esc(i.label)}${i.available ? "" : " · certificate unavailable"}</option>`).join("")}`;
+}
+
+function partyOptions(parties, role = "") {
+  const choices = parties.filter((p) => !role || p.role === role);
+  return `<option value="">Choose registered ${role === "BUYER" ? "buyer" : "supplier"}</option>${choices.map((p) =>
+    `<option value="${esc(p.partyId)}">${esc(p.name)} · ${esc(p.partyId)}${p.class ? ` · ${esc(p.class)}` : ""}</option>`).join("")}`;
+}
+
+function viewSupply(st, identities = []) {
   const sc = st.supplychain || { public: {}, private: {} };
   const pub = sc.public || {}, priv = sc.private || {};
   const parties = Object.fromEntries((pub.party || []).map((p) => [p.partyId, p]));
@@ -238,37 +629,96 @@ function viewSupply(st) {
   const releases = Object.fromEntries((priv.release || []).map((r) => [r.chainId, r]));
   const chains = (pub.chain || []).slice().sort((a, b) => b.createdAt - a.createdAt);
   const org = st.org;
+  const buyers = Object.values(parties).filter((p) => p.role === "BUYER");
+  const suppliers = Object.values(parties).filter((p) => p.role === "SUPPLIER");
+  const openChains = chains.filter((c) => c.status === "OPEN");
+  const pendingObligations = (pub.ob || []).filter((o) => o.status === "REGISTERED");
+  const noLocalIdentity = !identities.some((i) => i.available);
+  const dateDefaults = `<label class="field">Goods accepted<input name="acceptanceDate" type="date" value="${localDate()}" required></label>
+    <label class="field">Agreed credit days<input name="agreedCreditDays" type="number" min="0" max="365" value="30" required></label>
+    <label class="field">Contractual due date<input name="dueDate" type="date" value="${localDate(30)}" required></label>`;
+  const resultLine = (key) => `<div class="work-result ${supplyMessages[key]?.error ? "error" : "ok"}" id="supply-${key}-result" role="status">${esc(supplyMessages[key]?.text || "")}</div>`;
+  const registerPartyForm = `<div class="work-card"><h3>1 · Register a participant</h3><p class="help">A party registers itself using its own network identity. The contract binds that identity to the party ID.</p>
+    <form id="supply-party-form">
+      <label class="field">Signing identity<select name="identity" required>${identityOptions(identities, "buyer-user1")}</select></label>
+      <label class="field">Party ID<input name="partyId" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}" placeholder="e.g. BUYER01" required></label>
+      <label class="field">Display name<input name="name" maxlength="100" required></label>
+      <div class="actions">
+        <label class="field">Party role<select name="role"><option value="BUYER">Buyer</option><option value="SUPPLIER">Supplier</option></select></label>
+        <label class="field">Bank<select name="bankId"><option>BANKA</option><option>BANKB</option><option>SPONSORBANK</option></select></label>
+      </div>
+      <div class="actions" data-supplier-fields>
+        <label class="field">Udyam ID<input name="udyam" maxlength="24" pattern="UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}" placeholder="UDYAM-MH-12-0000001"></label>
+        <label class="field">Enterprise class<select name="class"><option value="">Choose class</option><option>MICRO</option><option>SMALL</option><option>MEDIUM</option></select></label>
+      </div>
+      <button class="primary" type="submit" ${noLocalIdentity ? "disabled" : ""}>Register party on ledger</button>
+    </form>${resultLine("party")}
+  </div>`;
+  const createChainForm = `<div class="work-card"><h3>2 · Open a buyer payment chain</h3><p class="help">The buyer records its first obligation. Amount and invoice are sent as private transient data.</p>
+    <form id="supply-chain-form">
+      <label class="field">Buyer signing identity<select name="identity" required>${identityOptions(identities, "buyer-user1")}</select></label>
+      <label class="field">Buyer owes<select name="tier1Id" required>${partyOptions(suppliers, "SUPPLIER")}</select></label>
+      <div class="actions"><label class="field grow">Chain ID<input name="chainId" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}" placeholder="PO-2026-001" required></label>
+        <label class="field grow">First obligation ID<input name="obligationId" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}" placeholder="PO-2026-001-1" required></label></div>
+      <div class="actions"><label class="field">Amount (₹)<input name="amount" inputmode="decimal" placeholder="100000.00" required></label>
+        <label class="field grow">Invoice reference<input name="invoiceRef" maxlength="64" required></label></div>
+      <div class="actions">${dateDefaults}</div>
+      <button class="primary" type="submit" ${noLocalIdentity || buyers.length === 0 || suppliers.length === 0 ? "disabled" : ""}>Open chain and commit first obligation</button>
+    </form>${resultLine("chain")}
+  </div>`;
+  const addObligationForm = `<div class="work-card"><h3>3 · Add a downstream obligation</h3><p class="help">The debtor registers what it owes a new supplier. The obligation cannot exceed the amount passed down from above.</p>
+    <form id="supply-obligation-form">
+      <label class="field">Debtor signing identity<select name="identity" required>${identityOptions(identities, "banka-user2")}</select></label>
+      <label class="field">Open chain<select name="chainId" required><option value="">Choose open chain</option>${openChains.map((c) => `<option value="${esc(c.chainId)}">${esc(c.chainId)} · buyer ${esc(c.buyerId)}</option>`).join("")}</select></label>
+      <label class="field">Downstream supplier<select name="creditorId" required>${partyOptions(suppliers, "SUPPLIER")}</select></label>
+      <div class="actions"><label class="field grow">Obligation ID<input name="obligationId" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}" placeholder="PO-2026-001-2" required></label>
+        <label class="field">Amount (₹)<input name="amount" inputmode="decimal" placeholder="60000.00" required></label></div>
+      <label class="field">Invoice reference<input name="invoiceRef" maxlength="64" required></label>
+      <div class="actions">${dateDefaults}</div>
+      <button class="primary" type="submit" ${noLocalIdentity || openChains.length === 0 || suppliers.length < 2 ? "disabled" : ""}>Register obligation</button>
+    </form>${resultLine("obligation")}
+  </div>`;
+  const approveForm = `<div class="work-card"><h3>4 · Approve an obligation</h3><p class="help">Only the tier above the debtor can approve. The contract checks the signer; choosing an identity here is not a role override.</p>
+    <form id="supply-approve-form">
+      <label class="field">Approver signing identity<select name="identity" required>${identityOptions(identities)}</select></label>
+      <label class="field">Awaiting approval<select name="obligationId" required><option value="">Choose registered obligation</option>${pendingObligations.map((o) => `<option value="${esc(o.obligationId)}">${esc(o.obligationId)} · ${esc(o.debtorId)} → ${esc(o.creditorId)}</option>`).join("")}</select></label>
+      <button class="primary" type="submit" ${noLocalIdentity || pendingObligations.length === 0 ? "disabled" : ""}>Approve on ledger</button>
+    </form>${resultLine("approve")}
+  </div>`;
+  const releaseForm = `<div class="work-card"><h3>5 · Release the buyer payment</h3><p class="help">One ledger transaction calculates every approved tier's net share. Unapproved obligations are excluded by the contract.</p>
+    <form id="supply-release-form">
+      <label class="field">Buyer signing identity<select name="identity" required>${identityOptions(identities, "buyer-user1")}</select></label>
+      <label class="field">Open chain<select name="chainId" required><option value="">Choose open chain</option>${openChains.map((c) => `<option value="${esc(c.chainId)}">${esc(c.chainId)} · buyer ${esc(c.buyerId)}</option>`).join("")}</select></label>
+      <label class="field">Payment reference<input name="paymentRef" maxlength="40" pattern="[A-Z0-9_\\-]{2,40}" placeholder="UTR-2026-001" required></label>
+      <button class="primary" type="submit" ${noLocalIdentity || openChains.length === 0 ? "disabled" : ""}>Release and split in one commit</button>
+    </form>${resultLine("release")}
+  </div>`;
 
   const note = sc.member
     ? `<div class="note">${esc(org.label)} is a member of the <code>scTerms</code> collection, so amounts, invoice references and payout splits are shown from its own database.</div>`
     : `<div class="note warn">${esc(org.label)} is not a member of the <code>scTerms</code> collection. Its database records that each obligation exists, who owes whom and the dates, but holds no amounts, invoice references or payout splits.</div>`;
 
-  const nodeHtml = (id, tier) => {
-    const p = parties[id] || { name: id };
-    return `<div class="node"><div class="small muted">${tier === 0 ? "Anchor buyer" : "Tier-" + tier}</div><div class="n">${esc(p.name)}</div>
-      <div class="small muted">${p.class ? esc(p.class) + " · " : ""}${esc(p.udyam || p.bankId || "")}</div></div>`;
-  };
-
   const chainHtml = chains.slice(0, 6).map((c) => {
     const list = c.obligationIds.map((id) => obs[id]).filter(Boolean).filter((o) => o.status !== "WITHDRAWN");
-    // Walk the main line: level 1, then each next level's obligation owed by the previous creditor.
-    let flow = "", cursor = c.buyerId, tier = 0;
-    flow += nodeHtml(cursor, tier);
-    for (let lvl = 1; lvl <= 10; lvl++) {
-      const o = list.find((x) => x.level === lvl && x.debtorId === cursor);
-      if (!o) break;
-      const t = terms[o.obligationId], dl = deadline(o);
-      flow += `<div class="edge">
-          <span class="amt">${t ? rupees(t.amount) : '<span class="muted">amount private</span>'}</span>
-          <div class="arrow"></div>
-          <span>${statusPill(o.status)}</span>
-          <span class="pill ${dl.cls}">${esc(dl.text)}</span>
-          ${o.approverId ? `<span class="small muted">approved by ${esc(parties[o.approverId]?.name || o.approverId)}${o.approvedAt ? "" : " (pending)"}</span>` : `<span class="small muted">buyer's own obligation</span>`}
-        </div>`;
-      cursor = o.creditorId; tier++;
-      flow += nodeHtml(cursor, tier);
-    }
-    const others = list.filter((o) => !flow.includes(`>${esc(parties[o.creditorId]?.name || o.creditorId)}<`));
+    const renderTree = (partyID, tier, ancestry) => {
+      const party = parties[partyID] || { name: partyID };
+      const node = `<div class="node"><div class="small muted">${tier === 0 ? "Anchor buyer" : `Tier-${tier}`}</div><div class="n">${esc(party.name)}</div>
+        <div class="small muted">${party.class ? `${esc(party.class)} · ` : ""}${esc(party.udyam || party.bankId || "")}</div></div>`;
+      if (tier > list.length || ancestry.has(partyID)) return `<div class="tree-party">${node}</div>`;
+      const nextAncestry = new Set(ancestry);
+      nextAncestry.add(partyID);
+      const children = list.filter((o) => o.debtorId === partyID).sort((a, b) => a.level - b.level || a.creditorId.localeCompare(b.creditorId));
+      const childHtml = children.map((o) => {
+        const t = terms[o.obligationId], dl = deadline(o);
+        const edge = `<div class="tree-edge"><span class="arrow-text">${esc(parties[o.debtorId]?.name || o.debtorId)} → ${esc(parties[o.creditorId]?.name || o.creditorId)}</span>
+          <b>${t ? rupees(t.amount) : '<span class="muted">amount private</span>'}</b>
+          ${statusPill(o.status)} <span class="pill ${dl.cls}">${esc(dl.text)}</span>
+          <span class="small muted">${o.approverId ? `approval: ${esc(parties[o.approverId]?.name || o.approverId)}${o.approvedAt ? " · approved on ledger" : " · awaiting approval"}` : "buyer obligation"}</span></div>`;
+        return `<div class="tree-branch">${edge}${renderTree(o.creditorId, tier + 1, nextAncestry)}</div>`;
+      }).join("");
+      return `<div class="tree-party">${node}${children.length ? `<div class="tree-children">${childHtml}</div>` : ""}</div>`;
+    };
+    const tree = renderTree(c.buyerId, 0, new Set());
     const rel = releases[c.chainId];
     const credits = rel ? rel.credits.map((x) => `<tr><td>Tier-${x.level}</td><td>${esc(x.name)}</td><td>${esc(x.bankId)}</td><td class="num">${rupees(x.received)}</td><td class="num">${rupees(x.passedDown)}</td><td class="num"><b>${rupees(x.net)}</b></td></tr>`) : [];
     return `<div class="panel">
@@ -276,8 +726,7 @@ function viewSupply(st) {
         <div><b class="mono">${esc(c.chainId)}</b> &nbsp;${statusPill(c.status)}</div>
         <div class="small muted">opened ${day(c.createdAt)}${c.releasedAt ? ` · released ${clock(c.releasedAt)} as payment <span class="mono">${esc(c.paymentRef)}</span>, tx <span class="mono">${short(c.releaseTxId)}</span>` : ""}</div>
       </div>
-      <div class="flow">${flow}</div>
-      ${others.length ? `<div class="small muted">Also in this chain: ${others.map((o) => esc(o.obligationId)).join(", ")}</div>` : ""}
+      <div>${tree}</div>
       ${c.status === "RELEASED" ? `<div class="small muted" style="margin:10px 0 4px">One transaction credited every tier:</div>` +
         (rel ? table(["Tier", "Party", "Bank", "#Owed from above", "#Passed down", "#Credited"], credits, "")
              : `<div class="empty">The split is private to the collection members.</div>`) : ""}
@@ -292,15 +741,22 @@ function viewSupply(st) {
     <td class="num">${terms[o.obligationId] ? rupees(terms[o.obligationId].amount) : '<span class="muted">private</span>'}</td><td>${o.covered43Bh ? day(o.statutoryDueDate) : "—"}</td>
     <td>${(d.flag === "OVERDUE" || d.flag === "DUE_SOON") ? `<span class="small">${esc(parties[o.debtorId]?.name || o.debtorId)}'s tax deduction at risk</span>` : ""}</td></tr>`);
 
-  return `${note}
+  return `<div class="app-intro">
+      <div><h2>Supply-chain payment workbench</h2><p>Build obligations across as many participating supplier tiers as needed, preserve private commercial terms, collect upstream approval, and release the buyer payment once.</p></div>
+      <span class="pill info">${chains.length} chain${chains.length === 1 ? "" : "s"} · ${suppliers.length} supplier${suppliers.length === 1 ? "" : "s"} registered</span>
+    </div>
+    <div class="identity-note"><b>Local signing identities:</b> actions use the installed Fabric certificates listed in each form, and the contract enforces party binding and approval rules. This identity picker is a local demo control, not user authentication. This network setup supports Buyer, Bank A and Bank B participants; only certificates available to this dashboard are selectable. The chain has no three-tier ceiling, but onboarding another bank requires its peer, collection, endorsement and certificate configuration. Account references are simulated; no real account numbers are collected.</div>
+    ${noLocalIdentity ? `<div class="err">No supported local signing certificates were found. Generate the network identities and set <code>CLEARCHAIN_ORGS_DIR</code> if your organizations directory is elsewhere.</div>` : ""}
+    <div class="workbench">${registerPartyForm}${createChainForm}${addObligationForm}${approveForm}${releaseForm}</div>
+    ${note}
     <h2>Section 43B(h) deadlines (unpaid obligations)</h2>
     <div class="panel">${table(["Status", "Time left", "Debtor", "Creditor", "#Amount", "Statutory date", ""], rows, "Nothing outstanding.")}</div>
     <h2>Payment chains ${chains.length > 6 ? `<span class="small muted">(latest 6 of ${chains.length})</span>` : ""}</h2>
-    ${chainHtml || '<div class="panel empty">No supply chains yet. Run demo-pillar3.sh.</div>'}`;
+    ${chainHtml || '<div class="panel empty">No supply chains yet. Register participants above or run the guided supplier-chain scenario from Scenario lab.</div>'}`;
 }
 
 // ---------- view 3: fraud tracing and holds ----------
-function viewFraud(st) {
+function viewFraud(st, accountState) {
   const fh = st.fraudhold || { public: {}, details: {} };
   const pub = fh.public || {}, details = fh.details || {};
   const transfers = Object.fromEntries((pub.transfer || []).map((t) => [t.rrn, t]));
@@ -361,9 +817,27 @@ function viewFraud(st) {
   const privacy = org.name === "investigator"
     ? `${esc(org.label)} is in every case collection, so it sees all case details.`
     : `${esc(org.label)} sees case details only for complaints its own customers filed; the rest exist here only as hashes.`;
+  const accountSnapshots = accountState?.accounts || [];
+  const accountView = accountState?.available === false
+    ? `<div class="note warn">Bank account impact is unavailable: ${esc(accountState.error || "bank simulator did not return account state")}.</div>`
+    : accountSnapshots.length
+      ? `<div class="account-grid">${accountSnapshots.map((x) => {
+          if (!x.available) return `<div class="account-card"><b>${esc(x.bankId)} · account ${short(x.accountHash)}</b><div class="err">${esc(x.error || "Account state unavailable")}</div></div>`;
+          const a = x.account || {};
+          return `<div class="account-card">
+            <div class="trace-head"><b>${esc(x.bankId)} account ${short(x.accountHash)}</b>${statusPill(x.holdStatus)}</div>
+            <div class="balance">${rupees(a.balance)}</div>
+            <div class="amounts"><div><span class="small muted">Restricted by liens</span><br><b>${rupees(a.liened)}</b></div>
+              <div><span class="small muted">Still usable</span><br><b>${rupees(a.usable)}</b></div></div>
+            <div class="small muted" style="margin-top:7px">${a.frozen ? "Whole account frozen" : "Whole account not frozen"} · hold ${esc(x.holdId)}</div>
+          </div>`;
+        }).join("")}</div>`
+      : `<div class="empty">${esc(accountState?.message || "Run the fraud scenario to create a trace and account holds.")}</div>`;
   return `<div class="note">${privacy}</div>
+    <h2>What the hold actually freezes <span class="small muted">· bank simulator state</span></h2>
+    <div class="panel"><div class="small muted" style="margin-bottom:8px">A committed, legally grounded hold becomes a lien in the holding bank's simulator. Compare the total balance with the restricted amount and the funds still usable; this is not a whole-account freeze.</div>${accountView}</div>
     <h2>Complaints</h2>
-    <div class="panel">${table(["Complaint", "Victim bank", "Case", "#Lost", "#Held", "Recovered", "", "Case details"], cRows, "No complaints yet. Run demo-pillar4.sh.")}</div>
+    <div class="panel">${table(["Complaint", "Victim bank", "Case", "#Lost", "#Held", "Recovered", "", "Case details"], cRows, "No complaints yet. Open Scenario lab and run the fraud-recovery scenario.")}</div>
     <h2>Where the money went ${complaints.length > 4 ? `<span class="small muted">(latest 4 complaints)</span>` : ""}</h2>
     ${traces ? `<div class="hop head"><div>Transfer</div><div class="num">Victim money</div><div class="num">Moved on</div><div class="num">Held</div><div class="num">Holdable</div><div>Holds</div></div>${traces}` : '<div class="panel empty">Nothing traced yet.</div>'}
     <h2>Holds</h2>
@@ -377,13 +851,230 @@ async function refresh() {
   if (busy) return;
   busy = true;
   try {
-    const [st, sw] = await Promise.all([
+    const showNetwork = current.tab === "overview" || current.tab === "payments" || current.tab === "health";
+    const showPayments = current.tab === "overview" || current.tab === "payments" || current.tab === "settlement";
+    const showFraud = current.tab === "fraud";
+    const showSupply = current.tab === "supply";
+    const traceURL = selectedPayment
+      ? "/api/trace?" + new URLSearchParams({
+          org: current.org, rrn: selectedPayment.rrn,
+          payerBank: selectedPayment.payerBank, payeeBank: selectedPayment.payeeBank,
+        })
+      : null;
+    const [st, sw, banks, payments, trace, presentation, fraudAccounts, identities] = await Promise.all([
       getJSON("/api/state?org=" + encodeURIComponent(current.org)),
-      current.tab === "health" ? getJSON("/api/switches") : Promise.resolve(null),
+      showNetwork ? getJSON("/api/switches") : Promise.resolve(null),
+      showNetwork ? getJSON("/api/banks") : Promise.resolve(null),
+      showPayments ? getJSON("/api/payments?org=" + encodeURIComponent(current.org)) : Promise.resolve(null),
+      current.tab === "payments" && traceURL ? getJSON(traceURL) : Promise.resolve(null),
+      getJSON("/api/presentation"),
+      showFraud ? getJSON("/api/fraud-accounts?org=" + encodeURIComponent(current.org)) : Promise.resolve(null),
+      showSupply ? getJSON("/api/supply/identities") : Promise.resolve(null),
     ]);
     $("#src").textContent = `Reading ${st.org.label}'s own database (port ${st.org.dbPort}) · ${new Date().toLocaleTimeString()}`;
-    const html = current.tab === "health" ? viewHealth(st, sw) : current.tab === "supply" ? viewSupply(st) : viewFraud(st);
-    $("#view").innerHTML = html;
+    const demoLive = $("#demo-live");
+    if (presentation?.running) {
+      demoLive.textContent = `SCENARIO RUNNING · ${presentation.name}`;
+      demoLive.classList.add("on");
+    } else {
+      demoLive.classList.remove("on");
+      demoLive.textContent = "";
+    }
+    let html;
+    if (current.tab === "overview") html = viewOverview(st, sw, banks, payments);
+    else if (current.tab === "present") html = viewPresentation(presentation);
+    else if (current.tab === "payments") html = viewPayments(st, sw, banks, payments, trace);
+    else if (current.tab === "health") html = viewHealth(st, sw, banks);
+    else if (current.tab === "settlement") html = viewSettlement(st, payments);
+    else if (current.tab === "supply") html = viewSupply(st, identities || []);
+    else html = viewFraud(st, fraudAccounts);
+    const active = document.activeElement;
+    const editing = active && $("#view").contains(active) && active.matches("input,select,textarea");
+    const renderNow = !preserveForm && !editing;
+    if (renderNow) $("#view").innerHTML = html;
+    const log = $("#present-log");
+    if (log) log.scrollTop = log.scrollHeight;
+    if (renderNow) {
+    const paymentForm = $("#payment-form");
+    if (paymentForm) paymentForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const action = $("#payment-action");
+      const button = form.querySelector('button[type="submit"]');
+      try {
+        const payload = {
+          rrn: form.elements.rrn.value.trim(),
+          payerBank: form.elements.payerBank.value,
+          payeeBank: form.elements.payeeBank.value,
+          amount: rupeesToPaise(form.elements.amount.value.trim()),
+          merchantId: form.elements.merchantId.value.trim(),
+          switch: Number(form.elements.switch.value),
+        };
+        preserveForm = true;
+        button.disabled = true;
+        action.textContent = "Sending request to the selected payment switch…";
+        const result = await postJSON("/api/pay", payload);
+        selectedPayment = {...payload, result};
+        paymentDraftRRN = makeRRN();
+        form.elements.rrn.value = paymentDraftRRN;
+        action.textContent = `${result.outcome}: ${result.reason || "switch returned a result"} · loading bank and ledger evidence`;
+      } catch (e) {
+        action.textContent = e.message;
+      } finally {
+        preserveForm = false;
+        button.disabled = false;
+        if (document.activeElement?.blur) document.activeElement.blur();
+        refresh();
+      }
+    }, {once: true});
+    if (paymentForm) paymentForm.elements.payeeBank.addEventListener("change", () => {
+      if (paymentForm.elements.payeeBank.value !== "SPONSORBANK") paymentForm.elements.merchantId.value = "";
+      else if (!paymentForm.elements.merchantId.value) paymentForm.elements.merchantId.value = "M001";
+    });
+    document.querySelectorAll("[data-new-rrn]").forEach((b) => b.addEventListener("click", () => {
+      paymentDraftRRN = makeRRN();
+      const field = $("#payment-form")?.elements.rrn;
+      if (field) field.value = paymentDraftRRN;
+    }));
+    document.querySelectorAll("[data-open-trace]").forEach((b) => b.addEventListener("click", () => {
+      selectedPayment = {rrn: b.dataset.rrn, payerBank: b.dataset.payer, payeeBank: b.dataset.payee};
+      if (current.tab !== "payments") {
+        current.tab = "payments";
+        store.set("cc-tab", current.tab);
+        for (const tab of document.querySelectorAll("#tabs button")) tab.classList.toggle("on", tab.dataset.tab === current.tab);
+      }
+      refresh();
+    }));
+    document.querySelectorAll("[data-clear-trace]").forEach((b) => b.addEventListener("click", () => {
+      selectedPayment = null;
+      refresh();
+    }));
+    document.querySelectorAll("[data-set-bank]").forEach((b) => b.addEventListener("click", async () => {
+      const bank = b.dataset.setBank;
+      const mode = Array.from(document.querySelectorAll("[data-bank-mode]")).find((x) => x.dataset.bankMode === bank)?.value;
+      const status = $("#bank-action");
+      b.disabled = true;
+      try {
+        const result = await postJSON("/api/bank-mode", {bank, mode});
+        status.textContent = `${result.bank} simulator is now ${result.mode}; the health flag changes only after both observers submit agreeing evidence and the contract commits it.`;
+        await refresh();
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        b.disabled = false;
+      }
+    }));
+    const bindSupplyForm = (formId, resultKey, endpoint, payloadFor) => {
+      const form = $(`#${formId}`);
+      if (!form) return;
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        button.disabled = true;
+        supplyMessages[resultKey] = {text: "Submitting transaction to Fabric…"};
+        const result = $(`#supply-${resultKey}-result`);
+        if (result) {
+          result.className = "work-result";
+          result.textContent = supplyMessages[resultKey].text;
+        }
+        try {
+          const committed = await postJSON(endpoint, payloadFor(form));
+          supplyMessages[resultKey] = {text: `Committed on ledger · Fabric transaction ${committed.txId}`};
+        } catch (e) {
+          supplyMessages[resultKey] = {text: e.message, error: true};
+        } finally {
+          button.disabled = false;
+          refresh();
+        }
+      }, {once: true});
+    };
+    bindSupplyForm("supply-party-form", "party", "/api/supply/party", (form) => ({
+      identity: form.elements.identity.value,
+      partyId: form.elements.partyId.value.trim(),
+      name: form.elements.name.value.trim(),
+      role: form.elements.role.value,
+      udyam: form.elements.udyam.value.trim(),
+      class: form.elements.namedItem("class").value,
+      bankId: form.elements.bankId.value,
+    }));
+    bindSupplyForm("supply-chain-form", "chain", "/api/supply/chain", (form) => ({
+      identity: form.elements.identity.value,
+      chainId: form.elements.chainId.value.trim(),
+      obligationId: form.elements.obligationId.value.trim(),
+      tier1Id: form.elements.tier1Id.value,
+      acceptanceDate: dateToUnix(form.elements.acceptanceDate.value),
+      agreedCreditDays: Number(form.elements.agreedCreditDays.value),
+      dueDate: dateToUnix(form.elements.dueDate.value),
+      amount: rupeesToPaise(form.elements.amount.value.trim()),
+      invoiceRef: form.elements.invoiceRef.value.trim(),
+    }));
+    bindSupplyForm("supply-obligation-form", "obligation", "/api/supply/obligation", (form) => ({
+      identity: form.elements.identity.value,
+      obligationId: form.elements.obligationId.value.trim(),
+      chainId: form.elements.chainId.value,
+      creditorId: form.elements.creditorId.value,
+      acceptanceDate: dateToUnix(form.elements.acceptanceDate.value),
+      agreedCreditDays: Number(form.elements.agreedCreditDays.value),
+      dueDate: dateToUnix(form.elements.dueDate.value),
+      amount: rupeesToPaise(form.elements.amount.value.trim()),
+      invoiceRef: form.elements.invoiceRef.value.trim(),
+    }));
+    bindSupplyForm("supply-approve-form", "approve", "/api/supply/approve", (form) => ({
+      identity: form.elements.identity.value,
+      obligationId: form.elements.obligationId.value,
+    }));
+    bindSupplyForm("supply-release-form", "release", "/api/supply/release", (form) => ({
+      identity: form.elements.identity.value,
+      chainId: form.elements.chainId.value,
+      paymentRef: form.elements.paymentRef.value.trim(),
+    }));
+    const partyRole = $("#supply-party-form")?.elements.role;
+    if (partyRole) {
+      const setSupplierFields = () => {
+        const supplier = partyRole.value === "SUPPLIER";
+        const fields = document.querySelectorAll("[data-supplier-fields] input, [data-supplier-fields] select");
+        fields.forEach((field) => {
+          field.disabled = !supplier;
+          field.required = supplier;
+        });
+      };
+      partyRole.addEventListener("change", setSupplierFields);
+      setSupplierFields();
+    }
+    document.querySelectorAll("[data-go-tab]").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.goOrg) {
+        current.org = b.dataset.goOrg;
+        store.set("cc-org", current.org);
+        $("#org").value = current.org;
+      }
+      select(b.dataset.goTab);
+    }));
+    document.querySelectorAll("[data-run-stage]").forEach((b) => b.addEventListener("click", async () => {
+      const status = $("#present-action");
+      b.disabled = true;
+      if (status) status.textContent = "Starting the live scenario…";
+      try {
+        await postJSON("/api/presentation/run", {stage: Number(b.dataset.runStage)});
+        await refresh();
+      } catch (e) {
+        if (status) status.textContent = e.message;
+      } finally {
+        b.disabled = false;
+        refresh();
+      }
+    }));
+    document.querySelectorAll("[data-stop-demo]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await postJSON("/api/presentation/stop", {});
+      } catch (e) {
+        const status = $("#present-action");
+        if (status) status.textContent = e.message;
+      } finally {
+        refresh();
+      }
+    }));
+    }
   } catch (e) {
     $("#view").innerHTML = `<div class="err">Could not read ${esc(current.org)}'s database: ${esc(e.message)}. Is the network up?</div>`;
   } finally {
@@ -403,7 +1094,7 @@ function select(tab) {
   $("#org").innerHTML = orgs.map((o) => `<option value="${esc(o.name)}"${o.name === current.org ? " selected" : ""}>${esc(o.label)}</option>`).join("");
   $("#org").addEventListener("change", (e) => { current.org = e.target.value; store.set("cc-org", current.org); refresh(); });
   for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => select(b.dataset.tab));
-  if (!["health", "supply", "fraud"].includes(current.tab)) current.tab = "health";
+  if (!["overview", "payments", "health", "settlement", "supply", "fraud", "present"].includes(current.tab)) current.tab = "overview";
   select(current.tab);
   timer = setInterval(refresh, 2000);
 })();

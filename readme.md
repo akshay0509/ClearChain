@@ -30,7 +30,7 @@ services/
   cmd/watcher/               Turnaround-time watcher: requests auto-reversal before the deadline
   cmd/scdemo/                Pillar 3 driver: each supplier acts with its own identity
   cmd/fraudemo/              Pillar 4 driver: banks and the Investigator act with their own identities
-  cmd/dashboard/             Web dashboard: three views, reads each org's YugabyteDB
+  cmd/dashboard/             Operational web app: payments, routing, settlement, supply chain, fraud
   cmd/ledger/                Query or submit to any contract as any org
   cmd/loadgen/               Payment load, steady or in a burst
   cmd/probe/                 Checks cross-org endorsement and event delivery
@@ -63,7 +63,7 @@ Each contract is installed only on the orgs that endorse or read it:
 
 | Contract | Installed on | Private collections |
 |---|---|---|
-| healthflag | Switch, NPCI | none |
+| healthflag | Switch, NPCI | `healthObservations`: raw measurements shared only by Switch and NPCI |
 | settlement | Switch, NPCI, Aggregator, Sponsor Bank | none (account details are stored only as hashes) |
 | supplychain | Bank A, Bank B, Buyer | `scTerms`: amounts and invoice references, shared by Buyer, Bank A, Bank B |
 | fraudhold | Bank A, Bank B, Sponsor Bank, Investigator | `caseBankA`, `caseBankB`, `caseSponsorBank`: each shared only by that bank and the Investigator |
@@ -151,23 +151,13 @@ cd ~/ClearChain/clearchain-test-network && ./network.sh up createChannel
 cd ~/ClearChain/services && mkdir -p bin && go build -o bin/ ./cmd/...
 ```
 
-**4. Run the demos**, in any order, from `~/ClearChain/services`. Each registers what it needs and is safe to run again. Each prints every step and exits non-zero if any expectation fails.
+**4. Start the judge presentation** from `~/ClearChain/services`:
 
 ```bash
-./demo-pillar1.sh
+./demo-present.sh
 ```
 
-```bash
-./demo-pillar2.sh
-```
-
-```bash
-./demo-pillar3.sh
-```
-
-```bash
-./demo-pillar4.sh
-```
+Open `http://localhost:8080` if it does not open automatically. Use the operational work areas directly; open **Scenario lab** only when you want a guided simulation. It starts the existing scenario scripts, shows their live progress, and refreshes the corresponding application view. Do not start a pillar script separately while a scenario is running.
 
 **5. Stop the network when finished.** This deletes the ledger and all generated certificates.
 
@@ -175,23 +165,32 @@ cd ~/ClearChain/services && mkdir -p bin && go build -o bin/ ./cmd/...
 cd ~/ClearChain/clearchain-test-network && ./network.sh down
 ```
 
-## Dashboard
+## Application
 
-A web dashboard with the three views the proposal describes: bank health and routing (including a settlement summary), supply-chain payments, and fraud tracing and holds.
+The ClearChain application is an operations workbench for payments, health-aware routing, settlement, supply-chain obligations and fraud recovery. It opens on an operational overview; the **Scenario lab** is a separate, optional guided simulation. It reads committed state from the selected organization's YugabyteDB and live routing/bank-simulator state from their services.
 
 ```bash
-cd ~/ClearChain/services && ./bin/dashboard
+cd ~/ClearChain/services && ./demo-present.sh
 ```
 
-Then open http://localhost:8080. It refreshes every two seconds.
+Then open http://localhost:8080. Live views refresh every two seconds.
 
-- **It reads YugabyteDB.** Every view comes from SQL on an org's own state database; nothing is cached or duplicated. Live routing decisions come from the switches' own `/state` endpoints, and appear while switches are running.
-- **Access is by org.** Pick who you are in "Viewing as". The dashboard reads only that org's database. Drunix stores each private collection only in its member orgs' databases, so the Switch sees that a supply chain exists but not its amounts, and Bank B sees the holds on its customer's account but not the victims' details.
-- **It is read-only.** All changes go through the contracts.
+- **Payments is interactive.** Submit a test payment through either running switch and inspect its routing decision, simulator debit/credit, committed Fabric transaction, payout or reversal. The form accepts rupees and sends integer paise to the simulator; no real bank rails are involved.
+- **Automatic switch selection is explicit.** The payment form can select the first responsive ClearChain switch. If that switch is unavailable before the request is sent, the next available switch is selected. This is switch-instance failover, not bank rerouting; a request is never replayed after an ambiguous response.
+- **Health operations explain the lifecycle.** Change simulated bank behavior, then follow the steps from Switch/NPCI observation and private evidence through joint endorsement, commit, cache propagation, fail-fast routing, and probe-based recovery. Simulator controls do not directly set ledger flags.
+- **Supply-chain workbench is interactive.** Register a buyer or supplier using its own local Fabric certificate; open a chain; register downstream obligations; have the upstream party approve; and release the buyer payment in one commit. Commercial terms are sent as transient data and stored in the private collection. The contract, not the UI selector, enforces party identity, approvals, and available amounts. The chain has no three-tier ceiling; the current local identities and endorsement/collection setup are Buyer, Bank A and Bank B. Adding another participating bank requires its peer, collection, endorsement and certificate configuration.
+- **Supply-chain privacy requires the deployed collection.** The current peer view reports whether it has `scTerms`; the workbench cannot fix a missing private collection. On an existing channel, deploy/upgrade the `supplychain` contract with `chaincode/supplychain/collections_config.json` and confirm Buyer, Bank A and Bank B have private-state access before a live walkthrough.
+- **Local signing certificates are demo controls, not login.** Supply-chain actions are accepted only from the machine running the dashboard and are signed by generated local certificates. No production authentication is implied; the selected org perspective is also not user authentication.
+- **Settlement and fraud views show operational evidence.** Settlement displays committed payment and payout state. Fraud displays traces, legal holds, simulator liens and recovery results. The Scenario lab can populate realistic end-to-end examples.
+- **It reads the selected org's peer state.** Private collection information appears only when the selected org's own database contains it. Live routing and simulator observations come from the switches' `/state` endpoints and bank simulator.
+- **Validation evidence is explicit.** A visible Fabric transaction ID and peer state are commit evidence. The UI does not claim to expose proposal-by-proposal endorsements.
+- **Peer perspective is selectable.** "Viewing as" selects which peer database to inspect; it is not user authentication. Drunix stores each private collection only in its member orgs' databases, so the Switch sees that a supply chain exists but not its amounts, and Bank B sees the holds on its customer's account but not the victims' details.
+- **The Scenario lab runs optional guided simulations.** The app labels each scenario with its purpose and the state changes it exercises. It captures progress while operational views refresh from live services and peer databases. Scenario 1 drives 20 payments/second, commits a shared degraded flag, proves pre-debit declines and tests failover. Scenario 2 demonstrates confirmed-credit payout, a 100-payment burst, duplicate rejection and deadline reversal. Scenario 3 creates and releases a supplier tree. Scenario 4 traces funds, demonstrates targeted liens and runs recovery.
+- **Fraud account impact is simulator evidence.** The fraud view compares account balance, liened amount and still-usable funds, so judges can see when the targeted freeze occurs and that the rest of the account remains usable.
 
-Flags: `-addr` (default `:8080`), `-db-host` (default `localhost`), `-switches` (default `http://localhost:9100,http://localhost:9110`).
+Flags: `-addr` (default `:8080`), `-db-host` (default `localhost`), `-switches` (default `http://localhost:9100,http://localhost:9110`), `-banks` (default `http://localhost:9101`). Payment and simulator-control requests are accepted only from the machine running the dashboard.
 
-To give the views something to show, run the four demos first. The demos stop their services when they finish, so for live routing decisions start `./bin/banksim`, `./bin/operator`, `./bin/switch -settlement=false` and `./bin/loadgen -rate 8 -duration 30m`. Every demo supply chain gets paid, so to see open obligations on the 43B(h) deadline table, leave one unpaid:
+Start the network, deploy the contracts, and build `./bin` before using the application. Open the dashboard from the `services` directory. Routine operations (payments, bank mode changes, and supply-chain transactions) are available directly from their work areas. The Scenario lab launches the existing scripts itself; leave their ports free and do not also start the bank simulator, operator, switches, bank adapter, aggregator or watcher during a scenario. Each scenario owns and cleans up the local services it starts. To show open obligations on the 43B(h) deadline table as well as a released chain, create an unpaid example before the walkthrough:
 
 ```bash
 ./bin/scdemo -release=false -banks ""
@@ -274,6 +273,8 @@ Under the 100-payment burst, payouts took a median of about 4-8 s from confirmat
 
 Anchor Motors (buyer) owes Precision Castings (Tier-1, medium) Rs 10 lakh. Tier-1 owes Shree Forgings (Tier-2, small) Rs 6 lakh. Tier-2 owes Raju Tooling (Tier-3, micro) Rs 2.5 lakh.
 
+Those names and three tiers are only the demo scenario. The contract has no three-tier ceiling: suppliers can register multiple downstream suppliers, and a five-supplier chain is covered by a chaincode test. Each supplier appears once in a chain and has one upstream obligation; a supplier can have multiple downstream obligations.
+
 1. Each party registers itself with its own identity.
 2. The buyer opens the chain. Each supplier registers what it owes the next tier; the tier above approves.
 3. Refused along the way: a supplier opening a chain, a tier registering before it has a place, the buyer registering on a supplier's behalf, passing down more than is owed, the beneficiary approving its own obligation, and approval by anyone but the tier above.
@@ -296,6 +297,7 @@ Anchor Motors (buyer) owes Precision Castings (Tier-1, medium) Rs 10 lakh. Tier-
 - **Suppliers are identities, not nodes.** Each supplier signs with its own certificate, issued under its bank. The contract binds each party to exactly one certificate.
 - **Consent at every tier.** Only the debtor can register what it owes, and only the tier above can approve it. Unapproved obligations are left out of the release.
 - **43B(h).** The statutory date follows MSMED Act Section 15: the agreed period, capped at 45 days, or 15 days with no written agreement; micro and small enterprises only.
+- **Current UI limitation.** The dashboard visualizes the tree, but Stage 3 creates the fixed reference scenario; it does not yet provide a general-purpose tree editor.
 
 ## Pillar 4: targeted fraud holds
 
@@ -336,8 +338,9 @@ If you edit on Windows and run in WSL, `tools/wsl-sync.sh` copies the working co
 
 - **Scaling load test.** Throughput as lite peers and validation services are added is not measured. Each org currently runs one of each.
 - **Mutual TLS and Sparse Block Delivery.** Both are named in the proposal and not yet checked or configured.
-- **Pillar 1 health measurements** are public on the ledger; the proposal puts them in a private collection.
 - **Hold-and-retry mode** is implemented and unit-tested but not shown in a live demo.
+
+Health measurements are private in the current chaincode. Earlier ledger data written before this change is not migrated; reset and redeploy the local demo network before presenting to ensure no historical public measurements remain.
 
 ### Known gaps in the network scripts
 

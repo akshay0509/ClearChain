@@ -449,7 +449,7 @@ function networkUp() {
 
   if [ "${DATABASE}" == "yugabyte" ]; then
   
-    docker-compose -f scripts/yugabyte/compose.yaml up -d
+    docker-compose -f scripts/yugabyte/compose.yaml up -d --remove-orphans
 
     # Every org has its own database; wait until each one accepts SQL connections.
     infoln "Waiting for the state databases to accept connections"
@@ -472,7 +472,7 @@ function networkUp() {
   COMPOSE_FILES="-f compose/${COMPOSE_FILE_BASE} -f compose/${CONTAINER_CLI}/${CONTAINER_CLI}-${COMPOSE_FILE_BASE}"
 
 
-  DOCKER_SOCK="${DOCKER_SOCK}" ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} up -d 2>&1
+  DOCKER_SOCK="${DOCKER_SOCK}" ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} up -d --remove-orphans 2>&1
 
   $CONTAINER_CLI ps -a
   if [ $? -ne 0 ]; then
@@ -595,8 +595,7 @@ function queryChaincode() {
 function networkDown() {
 
   if [ "${DATABASE}" == "yugabyte" ]; then
-    # scripts/yugabyte/remove_yb.sh
-    docker-compose -f scripts/yugabyte/compose.yaml down
+    ${CONTAINER_CLI_COMPOSE} -f scripts/yugabyte/compose.yaml down --volumes --remove-orphans
   fi
 
   local temp_compose=$COMPOSE_FILE_BASE
@@ -618,29 +617,12 @@ function networkDown() {
 
   # Don't remove the generated artifacts -- note, the ledgers are always removed
   if [ "$MODE" != "restart" ]; then
-    # Bring down the network, deleting the volumes
-    # ${CONTAINER_CLI} volume rm docker_orderer.clearchain.com docker_peer0.switch.clearchain.com docker_peer0.npci.clearchain.com
     clearContainers
-    ${CONTAINER_CLI} volume rm compose_orderer.clearchain.com compose_peer0.switch.clearchain.com compose_peer1.switch.clearchain.com compose_peer2.switch.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.banka.clearchain.com compose_peer1.banka.clearchain.com compose_peer2.banka.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.bankb.clearchain.com compose_peer1.bankb.clearchain.com compose_peer2.bankb.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.aggregator.clearchain.com compose_peer1.aggregator.clearchain.com compose_peer2.aggregator.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.sponsorbank.clearchain.com compose_peer1.sponsorbank.clearchain.com compose_peer2.sponsorbank.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.buyer.clearchain.com compose_peer1.buyer.clearchain.com compose_peer2.buyer.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com compose_peer0.investigator.clearchain.com compose_peer1.investigator.clearchain.com compose_peer2.investigator.clearchain.com compose_peer0.npci.clearchain.com compose_peer1.npci.clearchain.com compose_peer2.npci.clearchain.com
-    #Cleanup the chaincode containers
-    
-    
-    #Cleanup images
     removeUnwantedImages
-    # remove orderer block and other channel configuration transactions and certs
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf system-genesis-block/*.block organizations/peerOrganizations organizations/ordererOrganizations'
-    ## remove fabric ca artifacts
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/switch/msp organizations/fabric-ca/switch/tls-cert.pem organizations/fabric-ca/switch/ca-cert.pem organizations/fabric-ca/switch/IssuerPublicKey organizations/fabric-ca/switch/IssuerRevocationPublicKey organizations/fabric-ca/switch/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/npci/msp organizations/fabric-ca/npci/tls-cert.pem organizations/fabric-ca/npci/ca-cert.pem organizations/fabric-ca/npci/IssuerPublicKey organizations/fabric-ca/npci/IssuerRevocationPublicKey organizations/fabric-ca/npci/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/banka/msp organizations/fabric-ca/banka/tls-cert.pem organizations/fabric-ca/banka/ca-cert.pem organizations/fabric-ca/banka/IssuerPublicKey organizations/fabric-ca/banka/IssuerRevocationPublicKey organizations/fabric-ca/banka/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/bankb/msp organizations/fabric-ca/bankb/tls-cert.pem organizations/fabric-ca/bankb/ca-cert.pem organizations/fabric-ca/bankb/IssuerPublicKey organizations/fabric-ca/bankb/IssuerRevocationPublicKey organizations/fabric-ca/bankb/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/aggregator/msp organizations/fabric-ca/aggregator/tls-cert.pem organizations/fabric-ca/aggregator/ca-cert.pem organizations/fabric-ca/aggregator/IssuerPublicKey organizations/fabric-ca/aggregator/IssuerRevocationPublicKey organizations/fabric-ca/aggregator/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/sponsorbank/msp organizations/fabric-ca/sponsorbank/tls-cert.pem organizations/fabric-ca/sponsorbank/ca-cert.pem organizations/fabric-ca/sponsorbank/IssuerPublicKey organizations/fabric-ca/sponsorbank/IssuerRevocationPublicKey organizations/fabric-ca/sponsorbank/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/buyer/msp organizations/fabric-ca/buyer/tls-cert.pem organizations/fabric-ca/buyer/ca-cert.pem organizations/fabric-ca/buyer/IssuerPublicKey organizations/fabric-ca/buyer/IssuerRevocationPublicKey organizations/fabric-ca/buyer/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/investigator/msp organizations/fabric-ca/investigator/tls-cert.pem organizations/fabric-ca/investigator/ca-cert.pem organizations/fabric-ca/investigator/IssuerPublicKey organizations/fabric-ca/investigator/IssuerRevocationPublicKey organizations/fabric-ca/investigator/fabric-ca-server.db'
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf organizations/fabric-ca/ordererOrg/msp organizations/fabric-ca/ordererOrg/tls-cert.pem organizations/fabric-ca/ordererOrg/ca-cert.pem organizations/fabric-ca/ordererOrg/IssuerPublicKey organizations/fabric-ca/ordererOrg/IssuerRevocationPublicKey organizations/fabric-ca/ordererOrg/fabric-ca-server.db'
-    # remove channel and script artifacts
-    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf channel-artifacts log.txt *.tar.gz'
+    ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c 'cd /data && rm -rf system-genesis-block/*.block organizations/peerOrganizations organizations/ordererOrganizations channel-artifacts log.txt *.tar.gz'
+    for ca in switch npci banka bankb aggregator sponsorbank buyer investigator ordererOrg; do
+      ${CONTAINER_CLI} run --rm -v "$(pwd):/data" busybox sh -c "cd /data && rm -rf organizations/fabric-ca/${ca}/msp organizations/fabric-ca/${ca}/tls-cert.pem organizations/fabric-ca/${ca}/ca-cert.pem organizations/fabric-ca/${ca}/IssuerPublicKey organizations/fabric-ca/${ca}/IssuerRevocationPublicKey organizations/fabric-ca/${ca}/fabric-ca-server.db"
+    done
   fi
 }
 

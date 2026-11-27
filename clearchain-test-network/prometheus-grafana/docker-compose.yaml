@@ -63,4 +63,4 @@ services:
 networks:
   default:
     external: true
-    name: fabric_test
+    name: drunix_test

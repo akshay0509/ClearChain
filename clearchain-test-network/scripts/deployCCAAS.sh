@@ -135,37 +135,23 @@ startDockerContainer() {
   # start the docker container
   if [ "$CCAAS_DOCKER_RUN" = "true" ]; then
     infoln "Starting the Chaincode-as-a-Service docker container..."
-    set -x
-    ${CONTAINER_CLI} run --rm -d --name peer0switch_${CC_NAME}_ccaas  \
-                  --network fabric_test \
-                  -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
-                  -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest
-
-    ${CONTAINER_CLI} run  --rm -d --name peer0npci_${CC_NAME}_ccaas \
-                  --network fabric_test \
-                  -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
-                  -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest
-    res=$?
-    { set +x; } 2>/dev/null
-    cat log.txt
-    verifyResult $res "Failed to start the container container '${CC_NAME}_ccaas_image:latest' "
-    successln "Docker container started succesfully '${CC_NAME}_ccaas_image:latest'" 
+    for peername in peer0switch peer0npci peer0banka peer0bankb peer0aggregator peer0sponsorbank peer0buyer peer0investigator; do
+      set -x
+      ${CONTAINER_CLI} run --rm -d --name "${peername}_${CC_NAME}_ccaas" \
+                    --network drunix_test \
+                    -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
+                    -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
+                      ${CC_NAME}_ccaas_image:latest
+      res=$?
+      { set +x; } 2>/dev/null
+      verifyResult $res "Failed to start CaaS container for ${peername}"
+    done
+    successln "All Chaincode-as-a-Service containers started"
   else
-  
     infoln "Not starting docker containers; these are the commands we would have run"
-    infoln "    ${CONTAINER_CLI} run --rm -d --name peer0switch_${CC_NAME}_ccaas  \
-                  --network fabric_test \
-                  -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
-                  -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest"
-    infoln "    ${CONTAINER_CLI} run --rm -d --name peer0npci_${CC_NAME}_ccaas  \
-                  --network fabric_test \
-                  -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} \
-                  -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID \
-                    ${CC_NAME}_ccaas_image:latest"
-
+    for peername in peer0switch peer0npci peer0banka peer0bankb peer0aggregator peer0sponsorbank peer0buyer peer0investigator; do
+      infoln "    ${CONTAINER_CLI} run --rm -d --name ${peername}_${CC_NAME}_ccaas --network drunix_test -e CHAINCODE_SERVER_ADDRESS=0.0.0.0:${CCAAS_SERVER_PORT} -e CHAINCODE_ID=$PACKAGE_ID -e CORE_CHAINCODE_ID_NAME=$PACKAGE_ID ${CC_NAME}_ccaas_image:latest"
+    done
   fi
 }
 
@@ -175,39 +161,32 @@ buildDockerImages
 ## package the chaincode
 packageChaincode
 
-## Install chaincode on peer0.switch and peer0.npci
-infoln "Installing chaincode on peer0.switch.."
-installChaincode 1
-infoln "Install chaincode on peer0.npci.."
-installChaincode 2
+INSTALL_ORGS=${CC_INSTALL_ORGS:-$ALL_ORGS}
+for org in $INSTALL_ORGS; do
+  infoln "Installing chaincode on peer0.${ORG_NAMES[$org]}.."
+  installChaincode $org 0
+done
 
 resolveSequence
 
 ## query whether the chaincode is installed
-queryInstalled 1
+queryInstalled ${INSTALL_ORGS%% *} 0
 
-## approve the definition for switch
-approveForMyOrg 1
+for org in $ALL_ORGS; do
+  approveForMyOrg $org 1
+done
 
-## check whether the chaincode definition is ready to be committed
-## expect switch to have approved and npci not to
-checkCommitReadiness 1 "\"SwitchOrgMSP\": true" "\"NPCIOrgMSP\": false"
-checkCommitReadiness 2 "\"SwitchOrgMSP\": true" "\"NPCIOrgMSP\": false"
+APPROVALS=()
+for org in $ALL_ORGS; do
+  APPROVALS+=("\"${ORG_MSPS[$org]}\": true")
+done
+checkCommitReadiness 1 1 "${APPROVALS[@]}"
 
-## now approve also for npci
-approveForMyOrg 2
+commitChaincodeDefinition $ALL_ORGS
 
-## check whether the chaincode definition is ready to be committed
-## expect them both to have approved
-checkCommitReadiness 1 "\"SwitchOrgMSP\": true" "\"NPCIOrgMSP\": true"
-checkCommitReadiness 2 "\"SwitchOrgMSP\": true" "\"NPCIOrgMSP\": true"
-
-## now that we know for sure both orgs have approved, commit the definition
-commitChaincodeDefinition 1 2
-
-## query on both orgs to see that the definition committed successfully
-queryCommitted 1
-queryCommitted 2
+for org in $INSTALL_ORGS; do
+  queryCommitted $org 0
+done
 
 # start the container
 startDockerContainer
@@ -217,7 +196,7 @@ startDockerContainer
 if [ "$CC_INIT_FCN" = "NA" ]; then
   infoln "Chaincode initialization is not required"
 else
-  chaincodeInvokeInit 1 2
+  CONN_PEER=0 chaincodeInvokeInit $INSTALL_ORGS
 fi
 
 exit 0

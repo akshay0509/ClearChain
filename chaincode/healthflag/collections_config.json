@@ -1,0 +1,11 @@
+[
+  {
+    "name": "healthObservations",
+    "policy": "OR('SwitchOrgMSP.member','NPCIOrgMSP.member')",
+    "requiredPeerCount": 0,
+    "maxPeerCount": 1,
+    "blockToLive": 0,
+    "memberOnlyRead": true,
+    "memberOnlyWrite": true
+  }
+]
