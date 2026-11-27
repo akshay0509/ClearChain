@@ -1,0 +1,33 @@
+cd ~/drunix
+export PATH="/usr/local/go/bin:$PATH"
+make peer orderer configtxgen configtxlator osnadmin cryptogen discover ledgerutil
+
+
+cd ~/drunix/drunix-network/ClearChain
+[ -e config ] || ln -s ../config config
+export PATH="$HOME/drunix/build/bin:/usr/local/go/bin:$PATH"
+test -d config && echo "config OK"
+peer version
+
+cd clearchain-test-network
+./network.sh prereq
+./network.sh up
+./network.sh createChannel
+
+
+cd ~/drunix/drunix-network/ClearChain
+./tools/deploy-contracts.sh
+
+cd ~/drunix/drunix-network/ClearChain/services
+mkdir -p bin
+go build -o bin/ ./cmd/...
+
+
+./bin/banksim -notify http://localhost:9103/credited -healthy-fail-rate 0
+./bin/operator
+./bin/bankadapter
+./bin/aggregator
+./bin/watcher
+./bin/switch -name switch-1 -addr :9100
+./bin/switch -name switch-2 -addr :9110 -propose=false
+./bin/dashboard
