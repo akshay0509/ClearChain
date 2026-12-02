@@ -220,6 +220,42 @@ let selectedPayment = null;
 let paymentDraftRRN = makeRRN();
 let preserveForm = false;
 let supplyMessages = {};
+let paymentMessage = null;
+let bankMessage = null;
+let presentationMessage = null;
+
+function captureFormDrafts(root) {
+  const drafts = new Map();
+  root.querySelectorAll("form[id]").forEach((form) => {
+    const values = {};
+    for (const field of form.elements) {
+      if (!field.name) continue;
+      if (field.type === "checkbox" || field.type === "radio") {
+        values[field.name] = {checked: field.checked, value: field.value};
+      } else {
+        values[field.name] = field.value;
+      }
+    }
+    drafts.set(form.id, values);
+  });
+  return drafts;
+}
+
+function restoreFormDrafts(root, drafts) {
+  for (const [formId, values] of drafts) {
+    const form = root.querySelector(`#${formId}`);
+    if (!form) continue;
+    for (const field of form.elements) {
+      if (!field.name || !Object.prototype.hasOwnProperty.call(values, field.name)) continue;
+      const saved = values[field.name];
+      if (field.type === "checkbox" || field.type === "radio") {
+        field.checked = saved.checked && field.value === saved.value;
+      } else if (field.tagName !== "SELECT" || Array.from(field.options).some((o) => o.value === saved)) {
+        field.value = saved;
+      }
+    }
+  }
+}
 
 async function getJSON(url) {
   const r = await fetch(url, { cache: "no-store" });
@@ -302,13 +338,13 @@ function viewPresentation(presentation) {
       <div><h2>Scenario lab</h2><p>Optional, scripted simulations for a guided evaluation. The operational pages remain usable independently; running a scenario starts local test services and generates ledger activity.</p></div>
       <span class="pill warn">SIMULATION CONTROLS</span>
     </div>
-    <div class="notice"><b>Before starting:</b> the selected scenario starts and stops its own local simulator services. Keep the listed ports free, do not launch the pillar shell scripts separately, and do not run two scenarios at once. These are simulated banks and accounts, not real payment rails.</div>
+    <div class="notice"><b>How to run:</b> choose one scenario card and click <b>Run this scenario</b>. There are no values to enter; each script generates its own unique sample references and amounts. The selected scenario starts and stops its own local simulator services. Keep its ports free, do not launch the pillar shell scripts separately, and do not run two scenarios at once. These are simulated banks and accounts, not real payment rails.</div>
     <div class="panel">
       <div class="demo-controls">
         <button class="primary" data-run-stage="0" ${presentation?.running ? "disabled" : ""}>Run all four scenarios</button>
         <button class="secondary" data-stop-demo="1" ${presentation?.running ? "" : "disabled"}>Stop current scenario</button>
         <b id="present-status" aria-live="polite">${esc(activeStage)}</b>
-        <span id="present-action" class="small muted"></span>
+        <span id="present-action" class="small ${presentationMessage?.error ? "err" : "muted"}" role="status">${esc(presentationMessage?.text || "")}</span>
       </div>
       <details open><summary>Scenario progress and command output</summary><div id="present-log" class="demo-log">${logHtml || "No scenario has run yet."}</div></details>
     </div>
@@ -380,6 +416,7 @@ function viewPayments(st, switches, bankState, payments, trace) {
     <div class="grid">
       <div class="panel">
         <h2 style="margin-top:0">Submit a test payment</h2>
+        <p class="small muted">Normal bank-to-bank test: choose BANKA and BANKB and leave Merchant ID empty. Merchant settlement test: choose SPONSORBANK and enter M001 or M002.</p>
         <form id="payment-form">
           <div class="actions">
             <label class="field grow">RRN
@@ -404,7 +441,7 @@ function viewPayments(st, switches, bankState, payments, trace) {
             <button class="primary" type="submit" ${hasLiveSwitch ? "" : "disabled"}>Send test payment</button>
           </div>
           <div class="small muted" style="margin-top:8px">Automatic chooses a responsive switch before sending. It fails over between switch instances only; it never reroutes to another bank or retries an ambiguous in-flight payment.</div>
-          <div id="payment-action" class="small muted" role="status" style="margin-top:8px"></div>
+          <div id="payment-action" class="small ${paymentMessage?.error ? "err" : "muted"}" role="status" style="margin-top:8px">${esc(paymentMessage?.text || "")}</div>
         </form>
       </div>
       <div class="panel"><h2 style="margin-top:0">Bank simulator</h2>${simulator}</div>
@@ -459,7 +496,7 @@ function viewHealth(st, switches, bankState) {
           <button class="secondary" data-set-bank="${esc(b.bank)}">Apply</button>
         </div>
       </div>`).join("")}</div>
-      <div id="bank-action" class="small muted" role="status" style="margin-top:8px"></div>`
+      <div id="bank-action" class="small ${bankMessage?.error ? "err" : "muted"}" role="status" style="margin-top:8px">${esc(bankMessage?.text || "")}</div>`
     : `<div class="empty">Bank simulator is unavailable${bankState?.error ? `: ${esc(bankState.error)}` : ""}.</div>`;
 
   const history = (hf.log || []).filter((l) => l.seq > 0).sort((a, b) => b.since - a.since || b.seq - a.seq).slice(0, 20).map((l) =>
@@ -571,7 +608,8 @@ function viewSettlement(st, payments) {
       <td>${esc(p.merchantId || "—")}</td><td>${esc(p.payerBank)} → ${esc(p.payeeBank)}</td><td class="num">${rupees(p.amount)}</td>
       <td>${statusPill(p.status)}</td><td>${clock(p.confirmedAt || p.recordedAt)}</td><td class="mono">${short(p.txId)}</td></tr>`);
   if (!s) return `<h2>Settlement</h2><div class="panel empty">No settlement contract data is available from ${esc(st.org.label)}'s peer database.</div>`;
-  return `<div class="note">These values are read from ${esc(st.org.label)}'s committed peer state. A payment becomes a merchant payout only after the escrow credit is confirmed; pending records remain subject to the contract deadline and reversal watcher.</div>
+  return `<div class="note">Merchant settlement is a sequence: customer payment → sponsor bank confirms escrow credit → aggregator pays the merchant from its pre-funded float → later settlement cycle repays the float. A payment record alone does not mean the merchant has been paid. These values are read from ${esc(st.org.label)}'s committed peer state.</div>
+    <div class="panel small"><b>Status guide:</b> DEBITED = payer debit recorded, escrow not yet confirmed; CONFIRMED = escrow credit confirmed; PAID_OUT = payout recorded from float; REIMBURSED = later float repayment; REVERSED = payment reversed before confirmation.</div>
     <div class="stats panel">
       <div class="stat"><div class="v">${rupees(s.float?.total)}</div><div class="l">prefunded float · ${s.float?.lanes || 0} lanes</div></div>
       <div class="stat"><div class="v">${s.payouts?.count || 0}</div><div class="l">merchant payouts · ${rupees(s.payouts?.merchant)} to merchants</div></div>
@@ -834,6 +872,12 @@ function viewFraud(st, accountState) {
         }).join("")}</div>`
       : `<div class="empty">${esc(accountState?.message || "Run the fraud scenario to create a trace and account holds.")}</div>`;
   return `<div class="note">${privacy}</div>
+    <div class="panel"><b>Fraud hold flow</b><ol>
+      <li>The victim's bank files a complaint naming the victim's originating payment references.</li>
+      <li>Each receiving bank records incoming transfers; the ledger traces the victim's funds hop by hop.</li>
+      <li>The Investigator and the bank holding the funds endorse a hold. The contract requires an accepted legal provision and matching case reference, and limits the hold to traced funds still present and not already held.</li>
+      <li>The hold is recorded on the ledger; the demo separately applies a lien in the bank simulator. A court recovery order allocates recovered funds proportionally among victims, then each victim's bank credits and confirms its repayment.</li>
+    </ol><span class="small muted">This screen displays the evidence; Scenario 4 creates the sample cases. Ledger records and simulator account operations are separate steps.</span></div>
     <h2>What the hold actually freezes <span class="small muted">· bank simulator state</span></h2>
     <div class="panel"><div class="small muted" style="margin-bottom:8px">A committed, legally grounded hold becomes a lien in the holding bank's simulator. Compare the total balance with the restricted amount and the funds still usable; this is not a whole-account freeze.</div>${accountView}</div>
     <h2>Complaints</h2>
@@ -891,7 +935,11 @@ async function refresh() {
     const active = document.activeElement;
     const editing = active && $("#view").contains(active) && active.matches("input,select,textarea");
     const renderNow = !preserveForm && !editing;
-    if (renderNow) $("#view").innerHTML = html;
+    if (renderNow) {
+      const drafts = captureFormDrafts($("#view"));
+      $("#view").innerHTML = html;
+      restoreFormDrafts($("#view"), drafts);
+    }
     const log = $("#present-log");
     if (log) log.scrollTop = log.scrollHeight;
     if (renderNow) {
@@ -901,6 +949,10 @@ async function refresh() {
       const form = event.currentTarget;
       const action = $("#payment-action");
       const button = form.querySelector('button[type="submit"]');
+      preserveForm = true;
+      button.disabled = true;
+      paymentMessage = {text: "Sending request to the selected payment switch…"};
+      action.textContent = paymentMessage.text;
       try {
         const payload = {
           rrn: form.elements.rrn.value.trim(),
@@ -910,20 +962,17 @@ async function refresh() {
           merchantId: form.elements.merchantId.value.trim(),
           switch: Number(form.elements.switch.value),
         };
-        preserveForm = true;
-        button.disabled = true;
-        action.textContent = "Sending request to the selected payment switch…";
         const result = await postJSON("/api/pay", payload);
         selectedPayment = {...payload, result};
         paymentDraftRRN = makeRRN();
         form.elements.rrn.value = paymentDraftRRN;
-        action.textContent = `${result.outcome}: ${result.reason || "switch returned a result"} · loading bank and ledger evidence`;
+        paymentMessage = {text: `${result.outcome}: ${result.reason || "switch returned a result"} · loading bank and ledger evidence`};
       } catch (e) {
-        action.textContent = e.message;
+        paymentMessage = {text: e.message, error: true};
       } finally {
         preserveForm = false;
         button.disabled = false;
-        if (document.activeElement?.blur) document.activeElement.blur();
+        if (form.contains(document.activeElement)) document.activeElement.blur();
         refresh();
       }
     }, {once: true});
@@ -953,15 +1002,17 @@ async function refresh() {
       const bank = b.dataset.setBank;
       const mode = Array.from(document.querySelectorAll("[data-bank-mode]")).find((x) => x.dataset.bankMode === bank)?.value;
       const status = $("#bank-action");
+      bankMessage = {text: `Applying ${mode} behavior to ${bank}…`};
+      if (status) status.textContent = bankMessage.text;
       b.disabled = true;
       try {
         const result = await postJSON("/api/bank-mode", {bank, mode});
-        status.textContent = `${result.bank} simulator is now ${result.mode}; the health flag changes only after both observers submit agreeing evidence and the contract commits it.`;
-        await refresh();
+        bankMessage = {text: `${result.bank} simulator is now ${result.mode}; the health flag changes only after both observers submit agreeing evidence and the contract commits it.`};
       } catch (e) {
-        status.textContent = e.message;
+        bankMessage = {text: e.message, error: true};
       } finally {
         b.disabled = false;
+        refresh();
       }
     }));
     const bindSupplyForm = (formId, resultKey, endpoint, payloadFor) => {
@@ -971,6 +1022,7 @@ async function refresh() {
         event.preventDefault();
         const button = form.querySelector('button[type="submit"]');
         button.disabled = true;
+        preserveForm = true;
         supplyMessages[resultKey] = {text: "Submitting transaction to Fabric…"};
         const result = $(`#supply-${resultKey}-result`);
         if (result) {
@@ -980,10 +1032,13 @@ async function refresh() {
         try {
           const committed = await postJSON(endpoint, payloadFor(form));
           supplyMessages[resultKey] = {text: `Committed on ledger · Fabric transaction ${committed.txId}`};
+          form.reset();
         } catch (e) {
           supplyMessages[resultKey] = {text: e.message, error: true};
         } finally {
+          preserveForm = false;
           button.disabled = false;
+          if (form.contains(document.activeElement)) document.activeElement.blur();
           refresh();
         }
       }, {once: true});
@@ -1050,14 +1105,14 @@ async function refresh() {
       select(b.dataset.goTab);
     }));
     document.querySelectorAll("[data-run-stage]").forEach((b) => b.addEventListener("click", async () => {
-      const status = $("#present-action");
       b.disabled = true;
-      if (status) status.textContent = "Starting the live scenario…";
+      presentationMessage = {text: "Starting the live scenario…"};
       try {
         await postJSON("/api/presentation/run", {stage: Number(b.dataset.runStage)});
+        presentationMessage = null;
         await refresh();
       } catch (e) {
-        if (status) status.textContent = e.message;
+        presentationMessage = {text: e.message, error: true};
       } finally {
         b.disabled = false;
         refresh();
@@ -1065,11 +1120,12 @@ async function refresh() {
     }));
     document.querySelectorAll("[data-stop-demo]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
+      presentationMessage = {text: "Stopping the current scenario…"};
       try {
         await postJSON("/api/presentation/stop", {});
+        presentationMessage = null;
       } catch (e) {
-        const status = $("#present-action");
-        if (status) status.textContent = e.message;
+        presentationMessage = {text: e.message, error: true};
       } finally {
         refresh();
       }

@@ -155,6 +155,14 @@ cd ~/ClearChain/clearchain-test-network && ./network.sh up createChannel
 cd ~/ClearChain/services && mkdir -p bin && go build -o bin/ ./cmd/...
 ```
 
+For normal operations, start all eight services in separate terminal windows:
+
+```bash
+cd ~/ClearChain/services && bash ./start_all_services.sh
+```
+
+The network and contracts must already be running, and the service ports must be free. This starts the bank simulator, operator, bank adapter, aggregator, watcher, both switches, and dashboard. Do not use it while a Scenario lab demo is running; those demos start and stop their own services.
+
 **4. Start the judge presentation** from `~/ClearChain/services`:
 
 ```bash

@@ -43,6 +43,32 @@ func TestValidatePaymentRequest(t *testing.T) {
 	}
 }
 
+func TestPresentationPortsIdentifyServicesOwnedByEachScenario(t *testing.T) {
+	tests := []struct {
+		stage int
+		want  []int
+	}{
+		{stage: 1, want: []int{9100, 9101, 9102, 9110}},
+		{stage: 2, want: []int{9100, 9101, 9102, 9103, 9104, 9105, 9110}},
+		{stage: 3, want: nil},
+		{stage: 4, want: nil},
+		{stage: 0, want: []int{9100, 9101, 9102, 9103, 9104, 9105, 9110}},
+	}
+	for _, tt := range tests {
+		got := presentationPorts(tt.stage)
+		if len(got) != len(tt.want) {
+			t.Errorf("stage %d: got ports %v, want %v", tt.stage, got, tt.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Errorf("stage %d: got ports %v, want %v", tt.stage, got, tt.want)
+				break
+			}
+		}
+	}
+}
+
 func TestSupplyWorkflowsValidateInputsBeforeSubmitting(t *testing.T) {
 	tests := []struct {
 		name string

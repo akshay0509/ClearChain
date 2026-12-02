@@ -26,6 +26,17 @@ wait_until() { # description, timeout seconds, command...
 }
 status_is() { [ "$(L switch settlement GetPayment "$1" 2>/dev/null | jq -r '.status')" = "$2" ]; }
 fail() { echo "DEMO FAILED: $*" >&2; exit 1; }
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
+
+busy_ports=()
+for port in 9100 9101 9102 9103 9104 9105 9110; do
+  if port_open "$port"; then busy_ports+=("$port"); fi
+done
+if [ "${#busy_ports[@]}" -gt 0 ]; then
+  echo "DEMO FAILED: required ports are already in use: ${busy_ports[*]}" >&2
+  echo "Stop manually started payment services; keep the dashboard running, then retry." >&2
+  exit 1
+fi
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null; wait 2>/dev/null; }

@@ -701,6 +701,32 @@ func (p *presentation) appendLine(line string) {
 	}
 }
 
+func presentationPorts(stage int) []int {
+	switch stage {
+	case 1:
+		return []int{9100, 9101, 9102, 9110}
+	case 2:
+		return []int{9100, 9101, 9102, 9103, 9104, 9105, 9110}
+	case 0:
+		return []int{9100, 9101, 9102, 9103, 9104, 9105, 9110}
+	default:
+		return nil
+	}
+}
+
+func occupiedPresentationPorts(stage int) []int {
+	var occupied []int
+	for _, port := range presentationPorts(stage) {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)), 100*time.Millisecond)
+		if err != nil {
+			continue
+		}
+		conn.Close()
+		occupied = append(occupied, port)
+	}
+	return occupied
+}
+
 func (p *presentation) start(stage int) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -731,6 +757,14 @@ func (p *presentation) start(stage int) error {
 	} else {
 		p.mu.Unlock()
 		return errors.New("unknown presentation stage")
+	}
+	if occupied := occupiedPresentationPorts(stage); len(occupied) > 0 {
+		ports := make([]string, len(occupied))
+		for i, port := range occupied {
+			ports[i] = fmt.Sprint(port)
+		}
+		p.mu.Unlock()
+		return fmt.Errorf("scenario ports %s are already in use; stop manually started bank, operator, adapter, aggregator, watcher and switch services, keep the dashboard running, then retry. No scenario was started", strings.Join(ports, ", "))
 	}
 	for _, stageNo := range stages {
 		script := filepath.Join(cwd, scripts[stageNo])
