@@ -1,0 +1,760 @@
+<title>ClearChain Code Walkthrough</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a reference manual. Sticky contents rail on wide screens, one reading column; each demo step is a row: what happens, who acts, which code runs. */
+:root {
+  --paper: #f7f8f6;
+  --sheet: #ffffff;
+  --ink: #1b2420;
+  --muted: #5d6963;
+  --rule: #dde3df;
+  --accent: #0f6b5c;
+  --accent-soft: #e2f0ec;
+  --code-bg: #eef2ef;
+  --contract: #7a4b0f;
+  --contract-soft: #f8eedd;
+  --refuse: #a33a2c;
+  --refuse-soft: #f9e6e2;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #121715; --sheet: #18201d; --ink: #e3e9e6; --muted: #98a59f; --rule: #2a3531;
+    --accent: #5fc4ad; --accent-soft: #17302a; --code-bg: #1f2925;
+    --contract: #e5b26a; --contract-soft: #33271a; --refuse: #f08b7c; --refuse-soft: #3a1f1b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #121715; --sheet: #18201d; --ink: #e3e9e6; --muted: #98a59f; --rule: #2a3531;
+  --accent: #5fc4ad; --accent-soft: #17302a; --code-bg: #1f2925;
+  --contract: #e5b26a; --contract-soft: #33271a; --refuse: #f08b7c; --refuse-soft: #3a1f1b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink); font: 15px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 40px; max-width: 1180px; margin: 0 auto; padding-block: 32px 80px; }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); gap: 0; } .toc { display: none; } }
+.toc { position: sticky; top: max(24px, env(safe-area-inset-top, 0px)); align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; font-size: 13.5px; }
+.toc a { display: block; color: var(--muted); text-decoration: none; padding: 3px 0 3px 10px; border-left: 2px solid transparent; }
+.toc a:hover, .toc a:focus-visible { color: var(--ink); border-left-color: var(--accent); outline: none; }
+.toc .grp { font-family: var(--font-head); text-transform: uppercase; letter-spacing: .08em; font-size: 11.5px; color: var(--muted); margin: 14px 0 4px; }
+main { min-width: 0; }
+h1, h2, h3, h4 { font-family: var(--font-head); line-height: 1.2; text-wrap: balance; font-weight: 600; }
+h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: -.01em; }
+h2 { font-size: 25px; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--rule); scroll-margin-top: 20px; }
+h3 { font-size: 19px; margin: 30px 0 8px; scroll-margin-top: 20px; }
+h4 { font-size: 15px; margin: 20px 0 6px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+p, li { max-width: 72ch; }
+p { margin: 0 0 12px; }
+ul, ol { padding-left: 22px; margin: 0 0 14px; }
+li { margin-bottom: 4px; }
+a { color: var(--accent); }
+.lede { font-size: 17px; color: var(--muted); max-width: 68ch; }
+code, .mono { font-family: var(--font-mono); font-size: 13px; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+code.fn { color: var(--accent); background: var(--accent-soft); font-weight: 500; }
+code.fn.cc { color: var(--contract); background: var(--contract-soft); }
+.file { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+pre { background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font: 12.5px/1.55 var(--font-mono); margin: 0 0 16px; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.key { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); margin: 10px 0 18px; }
+.callout { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; margin: 0 0 18px; max-width: 80ch; }
+.callout b { font-family: var(--font-head); }
+.tablewrap { overflow-x: auto; margin: 0 0 18px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--sheet); }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--rule); }
+th { font-family: var(--font-head); font-weight: 500; font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--paper); }
+td:first-child { white-space: nowrap; }
+/* lifecycle strip */
+.cycle { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 18px; counter-reset: c; }
+.cycle div { background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; counter-increment: c; min-width: 0; }
+.cycle div::before { content: counter(c); display: inline-block; font-family: var(--font-head); font-weight: 600; color: var(--accent); margin-right: 6px; }
+.cycle b { font-family: var(--font-head); }
+/* step rows */
+.steps { display: grid; gap: 12px; margin: 10px 0 22px; counter-reset: s; }
+.step { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 12px; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; counter-increment: s; }
+.step::before { content: counter(s); font-family: var(--font-head); font-weight: 600; font-size: 20px; color: var(--accent); line-height: 1.2; }
+.step .body { min-width: 0; }
+.step h5 { font-family: var(--font-head); font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+.step p { margin-bottom: 8px; }
+.who { display: inline-block; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--muted); margin-right: 4px; }
+.chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0 6px; font-size: 13px; }
+.chain .arr { color: var(--muted); }
+.checks { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--contract); background: var(--contract-soft); border-radius: 0 6px 6px 0; font-size: 13.5px; }
+.checks ul { margin: 4px 0 0; }
+.checks li { max-width: none; }
+.refusal { border-left-color: var(--refuse); background: var(--refuse-soft); }
+.label { font-family: var(--font-head); font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.cols > div { background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.cols h4 { margin-top: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <div class="grp">Start here</div>
+  <a href="#read">How to use this page</a>
+  <a href="#blockchain">Blockchain in 8 steps</a>
+  <a href="#go">Go in 10 minutes</a>
+  <a href="#map">Where everything lives</a>
+  <div class="grp">Plumbing</div>
+  <a href="#network">The network scripts</a>
+  <a href="#client">How services talk to the ledger</a>
+  <div class="grp">The demos</div>
+  <a href="#p1">Pillar 1: health flags</a>
+  <a href="#p2">Pillar 2: settlement</a>
+  <a href="#p3">Pillar 3: supply chain</a>
+  <a href="#p4">Pillar 4: fraud holds</a>
+  <a href="#dash">The dashboard</a>
+  <div class="grp">Tests</div>
+  <a href="#tests">How the unit tests work</a>
+  <a href="#testlist">All 53 unit tests</a>
+  <a href="#glossary">Glossary</a>
+</nav>
+
+<main>
+<h1>ClearChain Code Walkthrough</h1>
+<p class="lede">Every step of the four demos, traced to the Go function that runs it and the smart-contract function that decides whether it is allowed. Written for someone new to Go and to blockchain.</p>
+
+<h2 id="read">How to use this page</h2>
+<p>Each demo step below shows three things: what happens, which organisation does it, and the chain of functions that runs. Function names are colour-coded:</p>
+<div class="key">
+  <span><code class="fn">pay</code> service code (runs off the ledger, in <span class="file">services/</span>)</span>
+  <span><code class="fn cc">ProposeFlag</code> smart-contract code (runs on the peers, in <span class="file">chaincode/</span>)</span>
+  <span><span class="who">Switch</span> the organisation acting</span>
+</div>
+<p>To jump to any function, search for it in VS Code with <code>Ctrl+Shift+F</code>, or in the Ubuntu terminal:</p>
+<pre><code>cd ~/ClearChain &amp;&amp; grep -rn "func (c \*HealthContract) ProposeFlag" chaincode services</code></pre>
+<p>A function written <code>HealthContract.ProposeFlag</code> is a method: it belongs to the type <code>HealthContract</code>. In the file it appears as <code>func (c *HealthContract) ProposeFlag(...)</code>.</p>
+
+<h2 id="blockchain">Blockchain in 8 steps</h2>
+<p>Every change to the ledger, whether a flag, a payout or a hold, goes through the same eight steps. Most of what the code does is one of these steps, so it is worth knowing them first.</p>
+<div class="cycle">
+  <div><b>Propose.</b> A service asks to run a contract function, signed with its organisation's identity. In code: <code class="fn">Connect</code> then <code>SubmitTransaction</code>.</div>
+  <div><b>Simulate.</b> Each required organisation's lite peer runs the function on its copy of the data. All the rule checks happen here. Nothing is written yet.</div>
+  <div><b>Endorse.</b> Each of those peers signs the result. If any check failed, it returns an error instead and the change stops.</div>
+  <div><b>Order.</b> The signed result goes to the orderer, which batches transactions into a block every 0.5 seconds.</div>
+  <div><b>Validate.</b> Every organisation's committing peer receives the block. The validation service checks the right organisations signed (the endorsement policy).</div>
+  <div><b>Conflict check.</b> If something the transaction read has changed since it was simulated, it is marked invalid (an MVCC conflict) and nothing is written.</div>
+  <div><b>Commit.</b> Valid changes are written to each organisation's own YugabyteDB.</div>
+  <div><b>Notify.</b> The committing peer sends events (for example <code>BankFlagChanged</code>) to any service listening.</div>
+</div>
+<div class="callout"><b>Why this matters for reading the code.</b> A contract function never "does" anything by itself. It runs twice or more (once per endorsing organisation), each run must produce the same result, and its writes only take effect if the network later accepts the block. That is why contract code only reads and writes keys and returns errors: it has no network calls, no clocks other than the transaction's own timestamp, and no randomness.</div>
+<p>Terms used throughout:</p>
+<ul>
+  <li><b>Organisation (org).</b> A participant with its own identity: Switch, NPCI, Bank A, Bank B, Aggregator, Sponsor Bank, Buyer, Investigator. In code each has an MSP ID such as <code>SwitchOrgMSP</code>.</li>
+  <li><b>Lite peer / committing peer.</b> Drunix splits Fabric's peer in two. The lite peer runs contracts and signs results. The committing peer validates blocks, writes the database and sends events.</li>
+  <li><b>Endorsement policy.</b> Which orgs must sign. Set per contract in <span class="file">tools/deploy-contracts.sh</span>, for example <code>AND('SwitchOrgMSP.peer','NPCIOrgMSP.peer')</code>.</li>
+  <li><b>Key and value.</b> The ledger is a key-value store: <code>flag:BANKB</code> → a JSON document. Drunix stores each contract's keys as rows in a table named after the contract.</li>
+  <li><b>Private data collection.</b> Values stored only in member orgs' databases. Everyone else gets only a hash.</li>
+</ul>
+
+<h2 id="go">Go in 10 minutes</h2>
+<p>Enough Go to read every file in this repository.</p>
+<h4>A contract function, line by line</h4>
+<pre><code>func (c *HealthContract) ProposeFlag(ctx contractapi.TransactionContextInterface, bankID string, status string, reason string) (*BankFlag, error) {
+    msp, err := callerMSP(ctx)          // who signed this request?
+    if err != nil {
+        return nil, err                 // stop: return no result and the error
+    }
+    if msp != SwitchMSP {
+        return nil, fmt.Errorf("only a switch (%s) may propose a flag change, caller is %s", SwitchMSP, msp)
+    }
+    ...
+}</code></pre>
+<ul>
+  <li><code>func (c *HealthContract) ProposeFlag(...)</code> declares a <b>method</b>: a function attached to the type <code>HealthContract</code>. The <code>(c *HealthContract)</code> part is called the receiver.</li>
+  <li><b>Capital letter = public.</b> In contracts this matters a lot: every method that starts with a capital letter (<code>ProposeFlag</code>, <code>RecordPayment</code>) can be called from outside as a transaction. Lower-case functions (<code>callerMSP</code>, <code>getJSON</code>) are private helpers nobody can call directly.</li>
+  <li><code>ctx</code> is the <b>transaction context</b>. Through it the contract reads the ledger (<code>ctx.GetStub().GetState</code>), writes it (<code>PutState</code>), learns who signed (<code>ctx.GetClientIdentity()</code>) and gets the transaction's timestamp.</li>
+  <li><b>Errors are return values.</b> Go has no exceptions. A function returns <code>(result, error)</code>, and the caller checks <code>if err != nil</code>. In a contract, returning an error is how a rule refuses a request: the peer reports it and nothing is written.</li>
+  <li><code>:=</code> declares and assigns a new variable; <code>=</code> assigns to an existing one.</li>
+</ul>
+<h4>Structs and JSON</h4>
+<pre><code>type BankFlag struct {
+    BankID string `json:"bankId"`
+    Status string `json:"status"`
+    Since  int64  `json:"since"`
+}</code></pre>
+<p>A <code>struct</code> is a record with named fields. The text in backticks is a <b>tag</b>: it says what the field is called in JSON. Contracts store structs as JSON with <code>json.Marshal</code> and read them back with <code>json.Unmarshal</code>, which is all <code class="fn cc">putJSON</code> and <code class="fn cc">getJSON</code> do.</p>
+<h4>Running things at the same time</h4>
+<ul>
+  <li><code>go someFunction()</code> starts it in the background (a <b>goroutine</b>) and carries on immediately.</li>
+  <li>A <b>channel</b> passes values between goroutines: <code>for ev := range events { ... }</code> waits for each event as it arrives. The switch's flag cache and every event listener in this repo work this way.</li>
+  <li><code>sync.Mutex</code> stops two goroutines changing the same data at once: <code>mu.Lock()</code> … <code>mu.Unlock()</code>.</li>
+</ul>
+<h4>Programs and packages</h4>
+<ul>
+  <li>Every folder under <span class="file">services/cmd/</span> is one program. Its <code>main()</code> function is where it starts. <code>go build -o bin/ ./cmd/...</code> builds them all into <span class="file">services/bin/</span>.</li>
+  <li><span class="file">services/internal/</span> holds code shared by several programs, imported like <code>"clearchain/services/internal/fabric"</code>.</li>
+  <li><code>flag.String("addr", ":9100", "...")</code> declares a command-line option, so <code>./bin/switch -addr :9110</code> works.</li>
+</ul>
+
+<h2 id="map">Where everything lives</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Folder or file</th><th>What it is</th><th>Runs where</th></tr></thead>
+<tbody>
+<tr><td class="file">chaincode/healthflag/contract.go</td><td>Pillar 1 contract: bank health flags</td><td>Lite peers of Switch and NPCI</td></tr>
+<tr><td class="file">chaincode/settlement/contract.go</td><td>Pillar 2 contract: payments, float payouts, reversals</td><td>Switch, NPCI, Aggregator, Sponsor Bank</td></tr>
+<tr><td class="file">chaincode/supplychain/contract.go</td><td>Pillar 3 contract: multi-tier obligations</td><td>Buyer, Bank A, Bank B</td></tr>
+<tr><td class="file">chaincode/fraudhold/contract.go</td><td>Pillar 4 contract: complaints, tracing, holds, recovery</td><td>Bank A, Bank B, Sponsor Bank, Investigator</td></tr>
+<tr><td class="file">chaincode/*/contract_test.go</td><td>Unit tests for each contract</td><td>Your terminal (<code>go test</code>)</td></tr>
+<tr><td class="file">chaincode/*/main.go</td><td>Four lines that start the contract (<code>contractapi.NewChaincode</code>)</td><td>Peers</td></tr>
+<tr><td class="file">services/internal/fabric/</td><td>Connecting to a peer, retries, events</td><td>Used by every service</td></tr>
+<tr><td class="file">services/internal/health/</td><td>Measuring a bank from payments; the degraded rule</td><td>Switch and operator</td></tr>
+<tr><td class="file">services/internal/flagcache/</td><td>The switch's in-memory copy of all flags</td><td>Switch and operator</td></tr>
+<tr><td class="file">services/internal/observer/</td><td>Writes measurements to the ledger every 5 s</td><td>Switch and operator</td></tr>
+<tr><td class="file">services/cmd/*</td><td>The programs: switch, operator, banksim, bankadapter, aggregator, watcher, setup, scdemo, fraudemo, dashboard, ledger, loadgen, probe</td><td>Ubuntu, as ordinary processes</td></tr>
+<tr><td class="file">services/demo-pillar*.sh</td><td>The scripted demos</td><td>Ubuntu</td></tr>
+<tr><td class="file">clearchain-test-network/</td><td>Network: Docker compose files, channel config, shell scripts</td><td>Docker</td></tr>
+<tr><td class="file">tools/deploy-contracts.sh</td><td>Deploys all four contracts with their policies</td><td>Ubuntu</td></tr>
+</tbody></table></div>
+
+<h2 id="network">The network scripts</h2>
+<p>These are shell scripts from Drunix's sample network, extended from two orgs to eight. You rarely read them, but this is what runs when you start the network and deploy contracts.</p>
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5><code>./network.sh up createChannel</code></h5>
+    <p>Generates certificates for all eight orgs, starts the 41 containers, creates the channel <code>mychannel</code> and joins every peer to it.</p>
+    <div class="chain"><code class="fn sh">networkUp</code><span class="arr">→</span><code class="fn sh">createOrgs</code><span class="arr">→</span><code class="fn sh">createChannel</code><span class="arr">→</span><code class="fn sh">joinChannel</code><span class="arr">→</span><code class="fn sh">setAnchorPeer</code></div>
+    <p class="file">clearchain-test-network/network.sh, scripts/createChannel.sh, scripts/setAnchorPeer.sh</p>
+    <p><code class="fn sh">setGlobals</code> in <span class="file">scripts/envVar.sh</span> is the switchboard: given an org number (1–8) and a peer (0 = lite, 1 = committing), it sets which identity and address the <code>peer</code> command uses. The org table above it (<code>ORG_NAMES</code>, <code>ORG_MSPS</code>, <code>ORG_LP_PORTS</code>) is the single list of orgs and ports.</p>
+  </div></div>
+  <div class="step"><div class="body">
+    <h5><code>tools/deploy-contracts.sh</code></h5>
+    <p>For each contract: package it, install it on the lite peers of the orgs that use it, have all eight orgs approve it (the channel requires a majority), then commit it with its endorsement policy.</p>
+    <div class="chain"><code class="fn sh">deploy</code><span class="arr">→</span><code>network.sh deployCC</code><span class="arr">→</span><code class="fn sh">installChaincode</code><span class="arr">→</span><code class="fn sh">approveForMyOrg</code><span class="arr">→</span><code class="fn sh">checkCommitReadiness</code><span class="arr">→</span><code class="fn sh">commitChaincodeDefinition</code><span class="arr">→</span><code class="fn sh">queryCommitted</code></div>
+    <p class="file">tools/deploy-contracts.sh, clearchain-test-network/scripts/deployCC.sh, scripts/ccutils.sh</p>
+  </div></div>
+</div>
+
+<h2 id="client">How services talk to the ledger</h2>
+<p>All services use the same small set of helpers in <span class="file">services/internal/fabric/</span>. When a step below says "submits <code>X</code>", this is the code underneath.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Function</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code class="fn">Connect</code></td><td>Opens a connection to an org's <b>lite peer</b> as one of that org's users (for example <code>User1</code>), loading its certificate and private key from <span class="file">clearchain-test-network/organizations/</span>. Used to submit transactions and run queries.</td></tr>
+<tr><td><code class="fn">ConnectCommitter</code></td><td>The same, but to the org's <b>committing peer</b>. Lite peers keep no ledger, so this is the only way to receive events.</td></tr>
+<tr><td><code class="fn">connect</code></td><td>The shared code behind both: picks the port (lite peer port, or +10 for the committing peer), sets up TLS and the signing identity, and creates a Fabric Gateway client.</td></tr>
+<tr><td><code class="fn">SubmitRetry</code></td><td>Submits a transaction and waits for it to commit. If it lost a race with another transaction (an MVCC conflict, or the two endorsing peers saw slightly different data), it tries again.</td></tr>
+<tr><td><code class="fn">Conflict</code>, <code class="fn">EndorsersDisagreed</code></td><td>Recognise those two kinds of race, which are safe to retry.</td></tr>
+<tr><td><code class="fn">Events</code></td><td>Subscribes to a contract's events through an org's committing peer. With <code>replay</code> on, it starts from block 0, so a restarted service catches up on everything it missed.</td></tr>
+<tr><td><code class="fn">Describe</code>, <code class="fn">Mentions</code></td><td>Turn a gateway error into readable text that includes the contract's own message, and test it for a phrase such as <code>"duplicate"</code>.</td></tr>
+</tbody></table></div>
+<p>Two services pick the endorsing orgs themselves instead of letting the gateway choose: <code class="fn">submit</code> in <span class="file">services/cmd/scdemo/main.go</span> and <code class="fn">submit</code> in <span class="file">services/cmd/fraudemo/main.go</span>. Both pass <code>client.WithEndorsingOrganizations(...)</code>, and both send private values as <b>transient data</b> (<code>client.WithTransient</code>), which reaches the contract but is never written into a block.</p>
+
+<!-- ========================= PILLAR 1 ========================= -->
+<h2 id="p1">Pillar 1: health-aware, fail-fast switch</h2>
+<p>Run by <span class="file">services/demo-pillar1.sh</span>. Contract: <span class="file">chaincode/healthflag/contract.go</span>, type <code>HealthContract</code>. Endorsement policy: Switch AND NPCI.</p>
+<div class="cols">
+  <div><h4>Keys on the ledger</h4><p class="mono" style="margin:0">bank:BANKB → Bank<br>flag:BANKB → BankFlag (current)<br>log:BANKB:0000000003 → BankFlag (history)<br>obs:BANKB:SwitchOrgMSP → Observation<br>config → Config (thresholds)</p></div>
+  <div><h4>Programs involved</h4><p style="margin:0"><span class="file">cmd/banksim</span> fake banks · <span class="file">cmd/operator</span> NPCI's hop · <span class="file">cmd/switch</span> two switches · <span class="file">cmd/loadgen</span> payments · <span class="file">cmd/setup</span> registration</p></div>
+</div>
+
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5>Register the banks</h5>
+    <p><span class="who">NPCI</span> The setup program registers Bank A, Bank B and the Sponsor Bank. Each starts HEALTHY.</p>
+    <div class="chain"><code class="fn">run</code> <span class="file">(cmd/setup)</span><span class="arr">→</span><code class="fn cc">HealthContract.RegisterBank</code><span class="arr">→</span><code class="fn cc">HealthContract.writeFlag</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>The caller is NPCI (<code class="fn cc">callerMSP</code> must equal <code>OperatorMSP</code>).</li>
+      <li>The bank ID is well-formed (<code class="fn cc">validID</code>) and not already registered.</li>
+      <li><code class="fn cc">writeFlag</code> stores <code>flag:</code>, appends to <code>log:</code> and emits the <code>BankFlagChanged</code> event.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Each switch builds its flag cache</h5>
+    <p><span class="who">Switch</span> On start-up a switch subscribes to flag events first, then reads every flag once, so no change can slip between the two. From then on a background goroutine applies each event.</p>
+    <div class="chain"><code class="fn">main</code> <span class="file">(cmd/switch)</span><span class="arr">→</span><code class="fn">Cache.Start</code><span class="arr">→</span><code class="fn">ConnectCommitter</code> + <code>ChaincodeEvents</code><span class="arr">→</span><code class="fn cc">HealthContract.GetAllFlags</code><span class="arr">→</span><code class="fn">Cache.put</code></div>
+    <p class="file">services/internal/flagcache/cache.go</p>
+    <p><code class="fn">Cache.put</code> ignores an event whose sequence number is not newer than what it has, and records when the bank entered its current status (<code>StatusAt</code>), which the cool-down uses later. <code class="fn">LoadConfig</code> reads the thresholds with <code class="fn cc">HealthContract.GetConfig</code>.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Payments flow and both sides measure</h5>
+    <p><span class="who">Switch</span> <span class="who">NPCI</span> The load generator sends 20 payments a second to switch-1. For each one the switch checks the payee bank's flag, then asks the payer bank to debit and the payee bank to credit. Both requests pass through NPCI's hop.</p>
+    <div class="chain"><code class="fn">main</code> <span class="file">(cmd/loadgen)</span><span class="arr">→</span><code>POST /pay</code><span class="arr">→</span><code class="fn">paySwitch.pay</code><span class="arr">→</span><code class="fn">paySwitch.admit</code><span class="arr">→</span><code class="fn">paySwitch.call</code> (debit, then credit)<span class="arr">→</span><code class="fn">paySwitch.finish</code></div>
+    <p>The switch records each request's time and outcome with <code class="fn">Meter.Record</code> in <span class="file">services/internal/health/health.go</span>. NPCI's hop, <span class="file">cmd/operator/main.go</span>, sits between the switch and the banks and records the same requests with its own meter, independently. The bank simulator answers in <code class="fn">server.handleOp</code>.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Bank B starts failing</h5>
+    <p>The demo script sends <code>{"mode":"degraded"}</code> to the bank simulator. From then on 30% of Bank B's requests hang for 8 seconds and the rest take 1.2–2.8 s.</p>
+    <div class="chain"><code>POST /admin/bank/BANKB/mode</code><span class="arr">→</span><code class="fn">server.handleMode</code><span class="arr">→</span>the <code>presets</code> table in <span class="file">cmd/banksim/main.go</span></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Both write what they measured to the ledger</h5>
+    <p><span class="who">Switch</span> <span class="who">NPCI</span> Every 5 seconds, the switch and NPCI each summarise the last window per bank (payments, timeouts, failures, 95th-percentile time) and submit it.</p>
+    <div class="chain"><code class="fn">Observer.Run</code><span class="arr">→</span><code class="fn">Meter.Since</code><span class="arr">→</span><code class="fn cc">HealthContract.SubmitObservation</code></div>
+    <p class="file">services/internal/observer/observer.go</p>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>The caller is a switch or NPCI. The bank being measured is not allowed to report on itself.</li>
+      <li>The numbers are consistent: timeouts plus failures cannot exceed payments.</li>
+      <li>Each observer's latest view is stored separately, under <code>obs:BANKB:SwitchOrgMSP</code> and <code>obs:BANKB:NPCIOrgMSP</code>, stamped with the transaction's own time.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The switch proposes "DEGRADED"</h5>
+    <p><span class="who">Switch</span> After each window, the switch checks its own numbers against the thresholds. If they cross a line it proposes a flag change.</p>
+    <div class="chain"><code class="fn">Observer.Run</code><span class="arr">→</span><code class="fn">paySwitch.afterTick</code><span class="arr">→</span><code class="fn">Degraded</code><span class="arr">→</span><code class="fn cc">HealthContract.ProposeFlag</code><span class="arr">→</span><code class="fn cc">classify</code> (twice)<span class="arr">→</span><code class="fn cc">HealthContract.writeFlag</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only a switch may propose (<code>msp != SwitchMSP</code> refuses everyone else, including NPCI and the bank).</li>
+      <li>Both the switch's and NPCI's observations exist and are fresh (younger than <code>FreshnessSeconds</code>).</li>
+      <li><code class="fn cc">classify</code> must say DEGRADED for the switch's numbers <b>and</b> for NPCI's. If NPCI's measurements look fine, the proposal is refused: "the network operator's observation does not show bank … degraded".</li>
+      <li>The move is allowed: HEALTHY or PROBING can go to DEGRADED, not DEGRADED to DEGRADED.</li></ul></div>
+    <p>Then the endorsement policy adds a second lock: both the Switch's peer and NPCI's peer must run this same check and sign. <code class="fn">Degraded</code> on the switch side and <code class="fn cc">classify</code> in the contract use the same thresholds, so the switch rarely proposes something the contract will refuse. A refused proposal is logged and retried next window.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Every switch's cache updates</h5>
+    <p><span class="who">Committing peers</span> When the block commits, the committing peer sends <code>BankFlagChanged</code>. Both switches' background goroutines receive it and update their caches. switch-1 also records how long after the commit its cache changed, which is the "cache lag" the demo prints.</p>
+    <div class="chain"><code class="fn">Cache.Start</code> (goroutine)<span class="arr">→</span><code class="fn">Cache.put</code></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The next payment fails fast</h5>
+    <p><span class="who">Switch</span> <code class="fn">paySwitch.admit</code> reads only the cache (<code class="fn">Cache.Get</code>), never the ledger, and returns "not allowed: PAYEE_BANK_DEGRADED". <code class="fn">paySwitch.pay</code> returns DECLINED before calling <code class="fn">paySwitch.call</code>, so no debit request is ever sent.</p>
+    <p>The demo then asks the bank simulator what it did for that payment (<code class="fn">server.handlePayment</code>) and shows <code>"debited": false</code>. The microseconds shown are the time spent inside <code class="fn">paySwitch.admit</code>.</p>
+    <p>If the bank had chosen hold-and-retry with <code class="fn cc">HealthContract.SetBankMode</code>, <code class="fn">paySwitch.pay</code> would instead wait on <code class="fn">Cache.Changed</code> for up to the bank's hold time.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Recovery: cool-down, probing, healthy</h5>
+    <p><span class="who">Switch</span> <span class="who">NPCI</span> The demo restores Bank B. The flag stays DEGRADED for the 30 s cool-down, then:</p>
+    <ul>
+      <li><code class="fn">paySwitch.afterTick</code> proposes PROBING once the cool-down has passed. <code class="fn cc">ProposeFlag</code> refuses it earlier ("cool-down not over").</li>
+      <li>While PROBING, <code class="fn">paySwitch.admit</code> lets through one payment in 20 (<code>ProbeShareBps</code> = 500, i.e. 5%) and declines the rest as PAYEE_BANK_RECOVERING.</li>
+      <li><code class="fn">Observer.Run</code> now reports everything since probing began, not just the last 5 s, because only a trickle of payments reaches the bank.</li>
+      <li>Once both observers have seen at least <code>ProbeMinSample</code> probe payments succeed, the switch proposes HEALTHY. The contract checks those observations were taken after probing began, so old evidence can't be reused.</li>
+    </ul>
+  </div></div>
+</div>
+
+<!-- ========================= PILLAR 2 ========================= -->
+<h2 id="p2">Pillar 2: instant merchant settlement</h2>
+<p>Run by <span class="file">services/demo-pillar2.sh</span>. Contract: <span class="file">chaincode/settlement/contract.go</span>, type <code>SettlementContract</code>. Endorsement policy: Aggregator AND Sponsor Bank. Amounts are always in paise (₹1 = 100).</p>
+<div class="cols">
+  <div><h4>Keys on the ledger</h4><p class="mono" style="margin:0">pay:RRN → Payment (one per payment)<br>pending:RRN → awaiting confirmation<br>payout:RRN → Payout and its split<br>reversal:RRN → Reversal record<br>lane:00 … lane:31 → float balances<br>merchant:M001, bank:BANKA, cycle:…, funding:…</p></div>
+  <div><h4>Programs involved</h4><p style="margin:0"><span class="file">cmd/switch</span> records payments · <span class="file">cmd/bankadapter</span> banks' link to the ledger · <span class="file">cmd/aggregator</span> requests payouts · <span class="file">cmd/watcher</span> deadline watcher · <span class="file">cmd/operator</span> keeps NPCI's settlement file · <span class="file">recon.sh</span> SQL reconciliation</p></div>
+</div>
+
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5>Setup: banks, rule, merchants, float</h5>
+    <p><span class="who">NPCI</span> <span class="who">Aggregator</span> <span class="who">Sponsor Bank</span> <code class="fn">run</code> in <span class="file">cmd/setup/main.go</span> does each step with the identity of the org allowed to do it, and treats "already registered" as done (<code class="fn">step</code>), so it is safe to run again.</p>
+    <div class="chain"><code class="fn cc">SettlementContract.RegisterBank</code> (NPCI)<span class="arr">→</span><code class="fn cc">SettlementContract.SetConfig</code> (NPCI: 60 s deadline)<span class="arr">→</span><code class="fn cc">SettlementContract.RegisterMerchant</code> (Aggregator)<span class="arr">→</span><code class="fn cc">SettlementContract.FundFloat</code> (Sponsor Bank)</div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li><code class="fn cc">requireMSP</code> enforces who may do each: only NPCI sets the deadline rule, only the Aggregator onboards merchants, only the Sponsor Bank creates float (so the Aggregator cannot invent money).</li>
+      <li>A merchant's settlement account must be a SHA-256 hash (<code class="fn cc">validHash</code>): account numbers are never stored.</li>
+      <li><code class="fn cc">FundFloat</code> spreads the float across 32 lanes (<code>FloatLanes</code>) and refuses a repeated funding reference.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>A customer pays the merchant; the switch records it</h5>
+    <p><span class="who">Switch</span> The switch debits Bank A's customer and credits the Aggregator's escrow at the Sponsor Bank, exactly as in pillar 1. Then, off the payment path, it records the payment on the ledger keyed by its RRN.</p>
+    <div class="chain"><code class="fn">paySwitch.pay</code><span class="arr">→</span><code class="fn">paySwitch.enqueue</code><span class="arr">→</span><code class="fn">paySwitch.recordWorker</code><span class="arr">→</span><code class="fn">hashRef</code><span class="arr">→</span><code class="fn cc">SettlementContract.RecordPayment</code></div>
+    <p>Recording runs on 32 background workers fed by a queue, so a slow ledger never holds up a payment. If the ledger is unavailable the record waits and retries for up to 2 minutes. The debit time travels with it, so a delayed record keeps its real deadline.</p>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only a switch may record (<code class="fn cc">requireMSP</code>).</li>
+      <li><b>No duplicate RRN.</b> If <code>pay:RRN</code> already exists, it refuses: "duplicate: payment … is already recorded".</li>
+      <li>Payer and payee references are hashes; both banks and the merchant are registered; a merchant payment must land in that merchant's escrow bank.</li>
+      <li>The deadline runs from the <b>earlier</b> of the claimed debit time and the transaction's own time (<code>EarliestAt</code>), so a record that arrives late never gains extra time.</li>
+      <li>It writes <code>pay:RRN</code> as DEBITED and <code>pending:RRN</code>, and emits <code>PaymentRecorded</code>.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The Sponsor Bank confirms the escrow credit</h5>
+    <p><span class="who">Sponsor Bank</span> When the bank simulator applies a credit it notifies the bank adapter, as a core banking system would notify the bank's own channels. The adapter confirms it on the ledger using the Sponsor Bank's identity.</p>
+    <div class="chain"><code class="fn">server.handleOp</code> (credit)<span class="arr">→</span><code>POST /credited</code><span class="arr">→</span><code class="fn">adapter.confirmWorker</code><span class="arr">→</span><code class="fn cc">SettlementContract.ConfirmCredit</code></div>
+    <p>The credit can arrive before the switch's record does. <code class="fn">adapter.confirmWorker</code> handles that by retrying for up to a minute while the contract says "is not recorded".</p>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only the payee bank's own org may confirm (the Sponsor Bank, for an escrow credit).</li>
+      <li>The payment is still DEBITED. A reversed payment can't be confirmed; a confirmed one can't be confirmed twice.</li>
+      <li>It marks the payment CONFIRMED, deletes <code>pending:RRN</code> and emits <code>CreditConfirmed</code>.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The Aggregator pays the merchant from the float</h5>
+    <p><span class="who">Aggregator</span> The aggregator service listens for <code>CreditConfirmed</code>. For a merchant payment it requests a payout.</p>
+    <div class="chain"><code class="fn">Events</code> (Aggregator)<span class="arr">→</span>job queue<span class="arr">→</span><code class="fn">SubmitRetry</code><span class="arr">→</span><code class="fn cc">SettlementContract.PayoutMerchant</code><span class="arr">→</span><code class="fn cc">split</code>, <code class="fn cc">laneFor</code></div>
+    <p class="file">services/cmd/aggregator/main.go</p>
+    <div class="checks"><span class="label">The contract checks, in one transaction</span><ul>
+      <li>Only the Aggregator may request a payout.</li>
+      <li>No earlier payout exists for this RRN ("duplicate: … was already paid out").</li>
+      <li>The payment is CONFIRMED. Without the Sponsor Bank's confirmation it refuses: "a payout needs the escrow credit to be confirmed first".</li>
+      <li><code class="fn cc">split</code> works out the fee (2%), GST on the fee (18%) and the merchant's share, rounding down so the three always add up to the gross.</li>
+      <li><code class="fn cc">laneFor</code> picks a float lane from the RRN. If that lane is short it tries the next. It deducts the merchant's share and writes <code>payout:RRN</code>.</li></ul></div>
+    <p>Two kinds of race are retried: two payouts hitting the same lane in one block (<code class="fn">Conflict</code>), and the Sponsor Bank's peer not yet having applied the confirmation the Aggregator's peer already saw. The second caused real failures in testing; the wait loop in <span class="file">cmd/aggregator/main.go</span> handles it.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The Sponsor Bank moves the money</h5>
+    <p><span class="who">Sponsor Bank</span> The adapter listens for <code>MerchantPaidOut</code> and tells the Sponsor Bank's core system to pay the merchant from the float account. It measures the time from the escrow credit landing to this point, which is the "2.3 s" in the results.</p>
+    <div class="chain"><code class="fn">adapter.payouts</code><span class="arr">→</span><code class="fn">Events</code> (Sponsor Bank)<span class="arr">→</span><code>POST /bank/SPONSORBANK/payout</code><span class="arr">→</span><code class="fn">server.handleOp</code></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>A stuck payment is refused a payout and an early reversal</h5>
+    <p>The demo briefly takes the Sponsor Bank "down", so the switch's credit request times out. <code class="fn">paySwitch.pay</code> returns PENDING, the payment is still recorded (as DEBITED), but no confirmation ever comes.</p>
+    <div class="checks refusal"><span class="label">Refused, as they should be</span><ul>
+      <li>The demo calls the aggregator's manual <code>POST /payout/{rrn}</code>, which submits <code class="fn cc">PayoutMerchant</code>: refused, not confirmed.</li>
+      <li>It submits <code class="fn cc">RequestReversal</code> straight away with the <span class="file">cmd/ledger</span> tool: refused, "too early: the reversal window … opens in 41s".</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The same RRN arrives twice</h5>
+    <ul>
+      <li><b>Same switch.</b> <code class="fn">paySwitch.pay</code> keeps a set of RRNs it has handled (<code>seen</code>) and returns DUPLICATE without moving money.</li>
+      <li><b>Different switch.</b> switch-2 has never seen the RRN, so it processes it with the simulated banks. When it then tries to record it, <code class="fn cc">RecordPayment</code> refuses: the ledger already has that RRN. The switch counts this in <code>duplicatesRefusedByLedger</code>.</li>
+      <li><b>Second payout.</b> <code class="fn cc">PayoutMerchant</code> refuses because <code>payout:RRN</code> exists. The float is untouched.</li>
+    </ul>
+    <p>In this simulation switch-2 does move money in the bank simulator before the ledger refuses the record. In a real deployment that refusal is the signal to reverse it; the demo shows the ledger refusing, not the follow-up reversal.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>100 payments at the same instant</h5>
+    <p><code>./bin/loadgen -burst 100</code> fires 100 merchant payments at once. Each one goes through the record, confirm and payout steps above, concurrently.</p>
+    <p>The demo checks the result directly in the Sponsor Bank's YugabyteDB with <code>docker exec … ysqlsh</code>: exactly 100 payout rows for 100 distinct RRNs, and the float lower by exactly their total. The float is split into 32 lanes so that 100 concurrent payouts rarely touch the same key; when two do, one is retried.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The watcher auto-reverses the stuck payment</h5>
+    <p><span class="who">NPCI</span> The watcher replays all settlement events from block 0, keeping a list of payments recorded but not yet confirmed or reversed. Twice a second it checks the list; when a payment enters its reversal window it asks the contract to reverse it.</p>
+    <div class="chain"><code class="fn">Events</code> (replay)<span class="arr">→</span>open payments<span class="arr">→</span>ticker<span class="arr">→</span><code class="fn">SubmitRetry</code><span class="arr">→</span><code class="fn cc">SettlementContract.RequestReversal</code><span class="arr">→</span><code>POST /upi/BANKA/reverse</code></div>
+    <p class="file">services/cmd/watcher/main.go (all inside its <code>main</code> function)</p>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only NPCI or a switch may request it.</li>
+      <li>The payment is still DEBITED and has no payout.</li>
+      <li>The window is open according to the payment's own <code>DeadlineAt</code> on the ledger, not the watcher's clock. The deadline was fixed when the payment was recorded, so a later rule change cannot move it.</li>
+      <li>It writes a <code>reversal:RRN</code> record with <code>withinDeadline</code>, seconds to spare, compensation owed if late (₹100 per day), and <code>floatAdvanced: false</code>. Then it removes the payment from <code>pending:</code> and emits <code>PaymentReversed</code>.</li></ul></div>
+    <p>Only after the ledger says "reversed" does the watcher tell the payer bank to return the money.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The settlement cycle repays the float</h5>
+    <p><span class="who">Sponsor Bank</span> The demo calls the adapter's <code>POST /cycle</code>, standing in for the Aggregator's normal T+1 cycle releasing escrow. The adapter repays every payout made since the last cycle, in batches of up to 100.</p>
+    <div class="chain"><code class="fn">adapter.runCycle</code><span class="arr">→</span><code class="fn cc">SettlementContract.ReimburseFloat</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only the Sponsor Bank; each cycle ID once; no RRN listed twice or already reimbursed.</li>
+      <li>Each payout's merchant amount goes back to the lane it came from. The fee and GST stay with the Aggregator.</li></ul></div>
+    <p>The demo then checks the float is back to exactly where it started.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Reconciliation in SQL</h5>
+    <p>NPCI's hop writes every credit a bank confirmed to a CSV file (the <code>-settlement-file</code> option in <span class="file">cmd/operator/main.go</span>). <span class="file">services/recon.sh</span> loads that file into a temporary table in NPCI's own YugabyteDB and joins it against the <code>mychannel.settlement</code> table: matched lines, amount mismatches, and entries on one side only.</p>
+  </div></div>
+</div>
+
+<!-- ========================= PILLAR 3 ========================= -->
+<h2 id="p3">Pillar 3: multi-tier supplier payouts</h2>
+<p>Run by <span class="file">services/demo-pillar3.sh</span>, which runs <span class="file">services/cmd/scdemo/main.go</span>. Contract: <span class="file">chaincode/supplychain/contract.go</span>, type <code>SupplyChainContract</code>. Endorsement policy: Buyer AND Bank A AND Bank B. Private collection <code>scTerms</code> (members: Buyer, Bank A, Bank B), defined in <span class="file">chaincode/supplychain/collections_config.json</span>.</p>
+<div class="cols">
+  <div><h4>Keys on the ledger</h4><p class="mono" style="margin:0">party:TIER1 → Party<br>cert:&lt;hash&gt; → which party a certificate is<br>chain:PO-… → Chain<br>ob:PO-…-2 → Obligation (public part)<br><b>private</b> terms:PO-…-2 → amount, invoice<br><b>private</b> release:PO-… → payout split</p></div>
+  <div><h4>Who acts, with which identity</h4><p style="margin:0">Anchor Motors: <code>User1</code> of Buyer · Precision Castings: <code>User2</code> of Bank A · Shree Forgings: <code>User2</code> of Bank B · Raju Tooling: <code>User3</code> of Bank A · an outsider: <code>User1</code> of Switch. The extra users exist because <span class="file">organizations/cryptogen/crypto-config-banka.yaml</span> and <span class="file">-bankb.yaml</span> issue 3 users each.</p></div>
+</div>
+
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5>Each party registers itself</h5>
+    <p><span class="who">Buyer</span> <span class="who">Bank A</span> <span class="who">Bank B</span> Each party signs its own registration. The contract ties the party to the exact certificate that signed.</p>
+    <div class="chain"><code class="fn">run</code> <span class="file">(cmd/scdemo)</span><span class="arr">→</span><code class="fn">actor.submit</code><span class="arr">→</span><code class="fn cc">SupplyChainContract.RegisterParty</code><span class="arr">→</span><code class="fn cc">certHash</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>A buyer must act through the Buyer org; a supplier must give a Udyam number in the right format and a size class (MICRO, SMALL or MEDIUM).</li>
+      <li>One certificate can be only one party, so nobody can register twice under different names.</li></ul></div>
+    <p>After each step, <code class="fn">settle</code> in the driver waits until all three member orgs' peers return the same answer. A commit is confirmed by the submitting org first; without this wait the next party could act on a peer that hasn't seen the change yet.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The buyer opens the chain</h5>
+    <p><span class="who">Buyer</span> Anchor Motors records that it owes Precision Castings ₹10 lakh. The amount and invoice number go as transient data, never into a block.</p>
+    <div class="chain"><code class="fn">actor.submit</code> (with <code>WithTransient</code>)<span class="arr">→</span><code class="fn cc">SupplyChainContract.CreateChain</code><span class="arr">→</span><code class="fn cc">callerParty</code>, <code class="fn cc">transientTerms</code>, <code class="fn cc">newObligation</code>, <code class="fn cc">putPrivate</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>The caller, found through <code class="fn cc">callerParty</code>, is a registered buyer.</li>
+      <li>Dates are sensible (<code class="fn cc">checkDates</code>).</li>
+      <li><code class="fn cc">newObligation</code> works out the Section 43B(h) date with <code class="fn cc">statutoryDue</code>. The buyer's own obligation is ACTIVE immediately, since nobody sits above it.</li>
+      <li>The amount goes to the private collection with <code class="fn cc">putPrivate</code>; the public record holds only who owes whom and the dates.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Six attempts that must be refused</h5>
+    <div class="checks refusal"><span class="label">Each is refused by a specific check</span><ul>
+      <li>Tier-1 opening a chain as the buyer: <code class="fn cc">CreateChain</code> requires the BUYER role.</li>
+      <li>Tier-2 registering before it has a place: <code class="fn cc">RegisterObligation</code> finds nothing owed to Tier-2 in this chain.</li>
+      <li>The buyer registering Tier-1's obligation: <code class="fn cc">RegisterObligation</code> only accepts suppliers, and the caller is always the debtor.</li>
+      <li>Tier-1 passing down ₹10,00,000.01: more than it is owed (it compares against the parent obligation's private amount via <code class="fn cc">loadTerms</code>).</li>
+      <li>Tier-2 approving the obligation it benefits from: <code class="fn cc">ApproveObligation</code> accepts only the obligation's <code>ApproverID</code>.</li>
+      <li>The buyer approving in Tier-1's place: same check, wrong approver.</li></ul></div>
+    <p>The driver's <code class="fn">expectRefusal</code> makes the demo fail if any of these were accepted.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Each tier registers what it owes; the tier above approves</h5>
+    <p><span class="who">Bank A</span> <span class="who">Bank B</span> Precision Castings registers ₹6 lakh owed to Shree Forgings; Anchor Motors approves. Shree Forgings registers ₹2.5 lakh owed to Raju Tooling; Precision Castings approves.</p>
+    <div class="chain"><code class="fn cc">SupplyChainContract.RegisterObligation</code><span class="arr">→</span><code class="fn cc">SupplyChainContract.ApproveObligation</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>The debtor is the caller; its own place in the chain is already approved; the creditor isn't already in the chain.</li>
+      <li>Everything it has passed down, plus this, is no more than it is owed from above.</li>
+      <li>The new obligation is REGISTERED with the approver set to the tier above, the party whose payment is being split. Only that party can make it ACTIVE.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The Section 43B(h) view</h5>
+    <p>The driver's <code class="fn">deadlineView</code> calls the contract's query twice: as of today, and as of four days later.</p>
+    <div class="chain"><code class="fn cc">SupplyChainContract.DeadlineView</code><span class="arr">→</span><code class="fn cc">deadlineFlag</code></div>
+    <p><code class="fn cc">statutoryDue</code> applies MSMED Act Section 15: the agreed period capped at 45 days, or 15 days with no written agreement, and only for micro and small enterprises. <code class="fn cc">deadlineFlag</code> marks each unpaid obligation OK, DUE_SOON (within 3 days), OVERDUE or NOT_COVERED. Amounts are filled in only if the caller's org can read the private terms; otherwise they show as -1.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Contract values stay private</h5>
+    <p>Raju Tooling reads its own terms with <code class="fn cc">SupplyChainContract.GetTerms</code>. The Switch org tries the same and the peer refuses, because the Switch is not in the <code>scTerms</code> collection. The driver also reads the public chain as the Switch with <code class="fn cc">SupplyChainContract.GetChain</code> and checks it contains no amount or invoice number. <span class="file">demo-pillar3.sh</span> confirms it in SQL: the Switch's database has no private-terms table at all.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>One release pays every tier</h5>
+    <p><span class="who">Buyer</span> Anchor Motors releases its ₹10 lakh payment.</p>
+    <div class="chain"><code class="fn cc">SupplyChainContract.ReleasePayment</code><span class="arr">→</span><code class="fn cc">SupplyChainContract.GetRelease</code> (read back)</div>
+    <div class="checks"><span class="label">Inside ReleasePayment</span><ul>
+      <li>Only the chain's buyer, and only once.</li>
+      <li>For each ACTIVE obligation, it adds the amount to what the creditor <b>received</b>, and to what the debtor <b>passed down</b>.</li>
+      <li>Each party's credit is received minus passed down: Tier-1 ₹10L − ₹6L = ₹4L, Tier-2 ₹6L − ₹2.5L = ₹3.5L, Tier-3 ₹2.5L. It checks the credits add up to the buyer's payment.</li>
+      <li>It marks every active obligation PAID (with on-time or days late), marks any never-approved obligation EXCLUDED, stores the split privately, and emits <code>ChainReleased</code> naming who was paid but not how much.</li></ul></div>
+    <p>The driver then reads the split, checks it was written by that one transaction, and, after receiving the <code>ChainReleased</code> event, credits each supplier's bank in the simulator.</p>
+  </div></div>
+</div>
+
+<!-- ========================= PILLAR 4 ========================= -->
+<h2 id="p4">Pillar 4: targeted fraud holds</h2>
+<p>Run by <span class="file">services/demo-pillar4.sh</span>, which runs <span class="file">services/cmd/fraudemo/main.go</span>. Contract: <span class="file">chaincode/fraudhold/contract.go</span>, type <code>FraudHoldContract</code>. Endorsement policy: Investigator AND (Bank A OR Bank B OR Sponsor Bank). Private collections <code>caseBankA</code>, <code>caseBankB</code>, <code>caseSponsorBank</code>, each shared by one bank and the Investigator.</p>
+<div class="cols">
+  <div><h4>Keys on the ledger</h4><p class="mono" style="margin:0">complaint:CMP-… → Complaint<br>origin:RRN → complaints citing a payment<br>transfer:RRN → Transfer (one hop)<br>hold:HOLD-… → Hold<br>account:BANKB:&lt;hash&gt; → holds on an account<br>order:ORD-… → recovery Order<br><b>private</b> complaint:…, hold:… → case details</p></div>
+  <div><h4>Who acts</h4><p style="margin:0"><code>User1</code> of Investigator, Bank A, Bank B and Sponsor Bank. Every write is sent with <code>WithEndorsingOrganizations</code> set to exactly the Investigator and the bank concerned (the driver's <code>with</code> helper inside <code class="fn">run</code>). Accounts and liens live in <span class="file">cmd/banksim/accounts.go</span>.</p></div>
+</div>
+<div class="callout"><b>How "the right bank must sign" is enforced.</b> The policy alone would accept the Investigator plus <i>any</i> bank. So each write function also calls <code class="fn cc">endorsedBy</code>, which asks which org's peer it is running on (<code>shim.GetMSPID</code>) and fails on any bank's peer other than the one the action concerns. A hold at Bank B therefore needs the Investigator's and Bank B's signatures, and only those.</div>
+
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5>Register banks and their case collections</h5>
+    <p><span class="who">Investigator</span> The Investigator registers each bank and names the private collection it shares with that bank.</p>
+    <div class="chain"><code class="fn cc">FraudHoldContract.RegisterBank</code><span class="arr">→</span><code class="fn cc">endorsedBy</code></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The fraud happens</h5>
+    <p>The driver opens accounts in the bank simulator and moves money: victim 1 → mule ₹60,000, victim 2 → mule ₹40,000, mule → a second account ₹30,000. This is simulated bank activity, not ledger activity.</p>
+    <div class="chain"><code class="fn">bank</code> helper<span class="arr">→</span><code>POST /bank/{bank}/account</code>, <code>/transfer</code><span class="arr">→</span><code class="fn">server.registerAccountRoutes</code></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Each victim's bank files a complaint</h5>
+    <p><span class="who">Bank A</span> <span class="who">Sponsor Bank</span> The complaint cites the victim's own payments by RRN. The victim's name and phone go as transient data into that bank's private collection.</p>
+    <div class="chain"><code class="fn">actor.submit</code><span class="arr">→</span><code class="fn cc">FraudHoldContract.FileComplaint</code><span class="arr">→</span><code class="fn cc">putDetails</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>The caller is the victim's own bank, and the endorsers are that bank and the Investigator.</li>
+      <li>A case reference is present; the account is a hash; 1 to 20 payments are cited.</li>
+      <li>For each cited payment it looks up <code>origin:RRN</code>. If another complaint already cites it, this one is flagged <code>overlapsWith</code> that complaint.</li></ul></div>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>The receiving banks record where the money went</h5>
+    <p><span class="who">Bank B</span> <span class="who">Bank A</span> Bank B records the two payments that arrived in the mule account. Bank A records the ₹30,000 that arrived in the second account, naming its parent payment.</p>
+    <div class="chain"><code class="fn cc">FraudHoldContract.RecordTransfer</code><span class="arr">→</span><code class="fn cc">Transfer.available</code></div>
+    <div class="checks"><span class="label">The contract checks</span><ul>
+      <li>Only the bank that received the money records it.</li>
+      <li>A first hop must be a payment some complaint cites, from that victim's account.</li>
+      <li>An onward hop must leave the account its parent arrived in. It carries only as much of the victims' money as was still there (<code class="fn cc">Transfer.available</code>: tainted − moved on − held), and adds that to the parent's "moved on".</li></ul></div>
+    <p>The trace the demo prints comes from <code class="fn cc">FraudHoldContract.GetTrace</code>, which walks from the cited payments through each transfer's children. The driver formats it in <code class="fn">trace</code>.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Five holds that must be refused</h5>
+    <div class="checks refusal"><span class="label">Each is refused by a specific check</span><ul>
+      <li>No legal provision: the first lines of <code class="fn cc">PlaceHold</code>.</li>
+      <li>No case reference: same place.</li>
+      <li>Holding all ₹60,000 when only ₹30,000 is still in the account: <code class="fn cc">Transfer.available</code> is ₹30,000.</li>
+      <li>A hold at Bank B endorsed by Bank A's peer: <code class="fn cc">endorsedBy</code> fails on Bank A's peer.</li>
+      <li>The Investigator signing alone: the contract accepts it, but the <b>network</b> rejects the block at validation with <code>ENDORSEMENT_POLICY_FAILURE</code>, because the policy needs a bank too.</li></ul></div>
+    <p>The driver's <code class="fn">refused</code> checks each refusal happened for the expected reason, not just any error.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Targeted holds, and the account stays usable</h5>
+    <p><span class="who">Investigator</span> <span class="who">holding bank</span> Three holds: ₹30,000 and ₹40,000 at Bank B, ₹30,000 at Bank A. After each commit the driver tells that bank's simulated system to mark a lien for exactly that amount.</p>
+    <div class="chain"><code class="fn cc">FraudHoldContract.PlaceHold</code><span class="arr">→</span><code class="fn cc">loadProvisions</code>, <code class="fn cc">tracedBy</code>, <code class="fn cc">endorsedBy</code><span class="arr">→</span><code>POST /bank/BANKB/lien</code></div>
+    <div class="checks"><span class="label">Inside PlaceHold</span><ul>
+      <li>The provision is on the accepted list (<code class="fn cc">loadProvisions</code>) and the case reference matches the complaint.</li>
+      <li>The transfer is really part of this complaint's trace (<code class="fn cc">tracedBy</code> walks back to a cited payment).</li>
+      <li>The amount is no more than is still available on that transfer, and no more than the complaint has left to recover.</li>
+      <li>It records the hold, adds it to the transfer and the complaint, indexes it under the account, and emits <code>HoldPlaced</code>.</li></ul></div>
+    <p>The simulator's <code class="fn">account.usable</code> is balance minus liens. The mule account shows ₹95,000 balance, ₹70,000 held, ₹25,000 usable. A ₹20,000 payment goes through; a further ₹10,000 is refused by the simulated Bank B.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>A second complaint about the same money</h5>
+    <p><span class="who">Bank A</span> Victim 1 also reports through the helpline. <code class="fn cc">FileComplaint</code> flags it as overlapping the first. A hold under it on the same payment is refused by <code class="fn cc">PlaceHold</code>: "duplicate hold refused: ₹30000.00 of the funds … are already held under HOLD-…".</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Case details stay private</h5>
+    <p>The Investigator and Bank A read victim 1's details with <code class="fn cc">FraudHoldContract.GetCaseDetails</code>. Bank B is refused: its peer cannot read <code>caseBankA</code>. <span class="file">demo-pillar4.sh</span> confirms in SQL that Bank B's database has no row mentioning either victim's name.</p>
+  </div></div>
+
+  <div class="step"><div class="body">
+    <h5>Court order and pro-rata recovery</h5>
+    <p><span class="who">Investigator</span> The Investigator records a court order recovering ₹50,000 from the mule account. Bank B's simulated system takes it out and lifts the liens. Each victim's bank credits its customer and confirms on the ledger.</p>
+    <div class="chain"><code class="fn cc">FraudHoldContract.OrderDisbursal</code><span class="arr">→</span><code class="fn cc">prorata</code><span class="arr">→</span><code>POST /bank/BANKB/recover</code><span class="arr">→</span><code class="fn cc">FraudHoldContract.ConfirmRepayment</code> (by each victim's bank)</div>
+    <div class="checks"><span class="label">Inside OrderDisbursal and ConfirmRepayment</span><ul>
+      <li>Only the Investigator orders, endorsed with the holding bank. The order reference is required and each order ID is used once.</li>
+      <li><code class="fn cc">prorata</code> shares the recovered amount by what each victim lost, never more than was held for them. If one victim is capped, the rest is shared among the others; leftover paise go to the largest remainders. ₹50,000 by 60:40 gives ₹30,000 and ₹20,000.</li>
+      <li>Everything held but not recovered (₹20,000) is released to the account holder. Every hold on the account becomes DISBURSED.</li>
+      <li><code class="fn cc">ConfirmRepayment</code> accepts only the victim's own bank, once per share. When all shares are confirmed the order is COMPLETE.</li></ul></div>
+    <p>A second order recovers the ₹30,000 at Bank A, so victim 1 ends with everything back. <code class="fn cc">FraudHoldContract.GetComplaint</code> and <code class="fn cc">FraudHoldContract.GetOrder</code> produce the final summary.</p>
+  </div></div>
+</div>
+
+<!-- ========================= DASHBOARD ========================= -->
+<h2 id="dash">The dashboard</h2>
+<p>The dashboard runs no demos and changes nothing. It reads.</p>
+<div class="steps">
+  <div class="step"><div class="body">
+    <h5>The browser asks for one org's view</h5>
+    <p>The page, <span class="file">services/cmd/dashboard/web/index.html</span>, polls <code>/api/state?org=…</code> every 2 seconds (<code class="fn js">refresh</code>). It is embedded in the Go program with <code>//go:embed web</code>.</p>
+  </div></div>
+  <div class="step"><div class="body">
+    <h5>The server reads that org's own database</h5>
+    <div class="chain"><code class="fn">server.state</code><span class="arr">→</span><code class="fn">server.pool</code><span class="arr">→</span><code class="fn">tables</code><span class="arr">→</span><code class="fn">readTable</code><span class="arr">→</span><code class="fn">byPrefix</code>; <code class="fn">settlementSummary</code></div>
+    <p class="file">services/cmd/dashboard/main.go</p>
+    <p><code class="fn">tables</code> lists which tables exist in that database. A private-collection table named like <code>supplychain$$pscTerms</code> exists only in member orgs' databases, which is what makes access role-based. <code class="fn">readTable</code> strips Drunix's internal key prefix and returns each key with its JSON. <code class="fn">settlementSummary</code> aggregates payments in SQL instead of sending every row.</p>
+  </div></div>
+  <div class="step"><div class="body">
+    <h5>Live routing comes from the switches</h5>
+    <p><code class="fn">server.switchStates</code> calls each switch's <code>/state</code>, served by <code class="fn">paySwitch.state</code>. A switch that isn't running shows as "not running" instead of breaking the page.</p>
+  </div></div>
+  <div class="step"><div class="body">
+    <h5>The page draws three views</h5>
+    <p><code class="fn js">viewHealth</code>, <code class="fn js">viewSupply</code> and <code class="fn js">viewFraud</code> turn the JSON into HTML. <code class="fn js">deadline</code> applies the same 43B(h) rule as the contract's <code class="fn cc">deadlineFlag</code>.</p>
+  </div></div>
+</div>
+
+<!-- ========================= TESTS ========================= -->
+<h2 id="tests">How the unit tests work</h2>
+<p>Unit tests check a contract's rules without a network. Run them with <code>go test ./...</code> in a contract's folder; each takes milliseconds.</p>
+<ul>
+  <li><b>A fake ledger.</b> Each test file defines <code>fakeStub</code>, a stand-in for the real ledger that keeps keys in a Go map. It implements just the methods the contract uses (<code>GetState</code>, <code>PutState</code>, <code>GetTxTimestamp</code>, <code>SetEvent</code>, private data, transient data).</li>
+  <li><b>A fake identity.</b> <code>fakeID</code> answers "which org signed this?" with whatever the test chooses.</li>
+  <li><b>Acting as an org.</b> <code>w.as("NPCIOrgMSP")</code> builds a transaction context signed by NPCI, so a test reads like a story: <code>w.cc.RegisterBank(w.as(OperatorMSP), "BANKB", ...)</code>.</li>
+  <li><b>Moving the clock.</b> <code>w.tick(30)</code> advances the transaction time by 30 seconds, for cool-downs and deadlines.</li>
+  <li><b>Expecting success or refusal.</b> <code>w.must(err)</code> fails the test on any error. <code>w.wantErr(err, "only a switch")</code> fails it unless the error contains that exact phrase, so a test proves the request was refused for the <i>right</i> reason.</li>
+  <li><b>The fraud-hold tests go one step further.</b> Their <code>tx</code> helper buffers writes until the function succeeds, exactly as the real ledger does (a transaction never reads its own writes). It also sets which org's peer is "running" the contract, so <code class="fn cc">endorsedBy</code> can be tested.</li>
+</ul>
+<p>A test function's name starts with <code>Test</code>, takes <code>t *testing.T</code>, and fails by calling <code>t.Fatalf</code>. Here is a whole test:</p>
+<pre><code>func TestOnlySwitchMayPropose(t *testing.T) {
+    w := setup(t)                                   // register BANKB on a fresh fake ledger
+    w.observe("BANKB", 100, 30, 0, 4000)            // both observers saw a failing bank
+    for _, msp := range []string{"BankBOrgMSP", OperatorMSP, "AggregatorOrgMSP"} {
+        _, err := w.cc.ProposeFlag(w.as(msp), "BANKB", StatusDegraded, "x")
+        w.wantErr(err, "only a switch")             // everyone but a switch is refused
+    }
+}</code></pre>
+
+<h2 id="testlist">All 53 unit tests</h2>
+<h3>Health flags: <span class="file">chaincode/healthflag/contract_test.go</span> (12)</h3>
+<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
+<tr><td><code>TestClassify</code></td><td>The degraded rule: thresholds for timeouts, failures and latency, and too-small samples never count.</td></tr>
+<tr><td><code>TestRegisterBank</code></td><td>Only NPCI registers banks; IDs are validated; no double registration; a new bank starts HEALTHY and emits an event.</td></tr>
+<tr><td><code>TestObservationAccess</code></td><td>A bank cannot report on itself; unknown banks and impossible numbers are refused.</td></tr>
+<tr><td><code>TestDegradeNeedsBothObservers</code></td><td>The switch alone cannot flag a bank; NPCI's disagreement overrules it; with agreement the flag changes and an event is emitted.</td></tr>
+<tr><td><code>TestOnlySwitchMayPropose</code></td><td>The bank, NPCI and other orgs cannot propose flags.</td></tr>
+<tr><td><code>TestStaleEvidenceRejected</code></td><td>Observations older than the freshness limit don't count.</td></tr>
+<tr><td><code>TestSwitchMustHaveItsOwnEvidence</code></td><td>A switch can't flag a bank its own numbers show as healthy.</td></tr>
+<tr><td><code>TestRecoveryCycle</code></td><td>DEGRADED → PROBING only after the cool-down → HEALTHY only with enough fresh, successful probe payments; the history records each step.</td></tr>
+<tr><td><code>TestFailedProbeGoesBackToDegraded</code></td><td>Probe payments that still fail send the bank back to DEGRADED.</td></tr>
+<tr><td><code>TestBankChoosesItsDegradedBehaviour</code></td><td>Only the bank sets fail-fast or hold-and-retry, and doing so doesn't change its status.</td></tr>
+<tr><td><code>TestConfig</code></td><td>Only NPCI sets thresholds; invalid or unknown settings are refused; unspecified settings keep their defaults.</td></tr>
+<tr><td><code>TestGetAllFlags</code></td><td>Reading all flags returns every bank, in order.</td></tr>
+</tbody></table></div>
+
+<h3>Settlement: <span class="file">chaincode/settlement/contract_test.go</span> (14)</h3>
+<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
+<tr><td><code>TestSplitAddsUp</code></td><td>Fee + GST + merchant share always equals the gross, and ₹1,000 splits as ₹20 + ₹3.60 + ₹976.40.</td></tr>
+<tr><td><code>TestDuplicateRRNRejected</code></td><td>A second record for the same RRN is refused, even with different details.</td></tr>
+<tr><td><code>TestRecordPaymentValidation</code></td><td>Only switches record; bad RRNs, zero amounts, raw account numbers, unknown banks or merchants, wrong escrow bank and future debit times are refused.</td></tr>
+<tr><td><code>TestDeadlineRunsFromEarliestTimestamp</code></td><td>A record that reaches the ledger late keeps the deadline from the actual debit.</td></tr>
+<tr><td><code>TestPayoutNeedsConfirmedEscrowCredit</code></td><td>No payout before confirmation; only the payee bank confirms; only the Aggregator pays out; the split and float movement are exact; no second payout.</td></tr>
+<tr><td><code>TestNonMerchantPaymentHasNoPayout</code></td><td>A payment not made to a merchant can't be paid out from the float.</td></tr>
+<tr><td><code>TestFloatExhausted</code></td><td>Only the Sponsor Bank funds the float; a repeated funding reference is refused; a payout larger than any lane is refused.</td></tr>
+<tr><td><code>TestPayoutFallsThroughToAnotherLane</code></td><td>If a payment's own lane is short, the next lane pays.</td></tr>
+<tr><td><code>TestReimburseFloat</code></td><td>The cycle repays exactly what was paid out; only the Sponsor Bank runs it; duplicates in the list, unknown payouts and repeated cycles are refused.</td></tr>
+<tr><td><code>TestAutoReversal</code></td><td>The pending list is right; only NPCI or a switch may request; too early is refused; in the window it reverses without touching the float; a reversed payment can't be confirmed or paid out.</td></tr>
+<tr><td><code>TestConfirmedPaymentCannotBeReversed</code></td><td>Once confirmed, a payment can't be auto-reversed, however late.</td></tr>
+<tr><td><code>TestLateReversalRecordsCompensation</code></td><td>Two days past the deadline records two days of compensation.</td></tr>
+<tr><td><code>TestConfigRules</code></td><td>Only NPCI sets the rule; invalid rules are refused; changing the rule doesn't move existing deadlines.</td></tr>
+<tr><td><code>TestMerchantRules</code></td><td>Only the Aggregator onboards; fee limits; escrow must be at the Sponsor Bank; raw account numbers and duplicates refused.</td></tr>
+</tbody></table></div>
+
+<h3>Supply chain: <span class="file">chaincode/supplychain/contract_test.go</span> (12)</h3>
+<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
+<tr><td><code>TestStatutoryDue</code></td><td>15 days with no agreement, the agreed period capped at 45, medium enterprises not covered.</td></tr>
+<tr><td><code>TestDeadlineFlag</code></td><td>OK, DUE_SOON, OVERDUE and NOT_COVERED at the right moments, including the exact day of the deadline.</td></tr>
+<tr><td><code>TestPartyRegistration</code></td><td>Buyers act through the Buyer org; Udyam format, size class and account hash are checked; one identity, one party.</td></tr>
+<tr><td><code>TestOnlyTheDebtorCanCommitItsOwnMoney</code></td><td>Suppliers can't open chains; unregistered identities are refused; a tier needs an approved place before passing money down; the buyer can't register for a supplier.</td></tr>
+<tr><td><code>TestApprovalComesFromTheTierAbove</code></td><td>Only the tier above approves, once; the buyer's own obligation needs no approval.</td></tr>
+<tr><td><code>TestCannotPassDownMoreThanOwed</code></td><td>Passing down more than is owed is refused, also across two suppliers; a party holds one place in a chain.</td></tr>
+<tr><td><code>TestReleasePaysEveryApprovedTierInOneTransaction</code></td><td>Only the buyer releases; the credits are ₹4L, ₹3.5L and ₹2.5L and add up; all obligations are paid by that one transaction; the event carries no amounts; no second release.</td></tr>
+<tr><td><code>TestUnapprovedObligationIsLeftOut</code></td><td>An obligation nobody approved is excluded, and its money stays with the debtor.</td></tr>
+<tr><td><code>TestWithdraw</code></td><td>Only the debtor withdraws, only before approval, and the place becomes free again.</td></tr>
+<tr><td><code>TestLatePaymentIsRecorded</code></td><td>Paying after the statutory date records how many days late.</td></tr>
+<tr><td><code>TestDeadlineView</code></td><td>The view's flags, days and ordering; non-members see no amounts; paid obligations drop off.</td></tr>
+<tr><td><code>TestTermsArePrivate</code></td><td>Members read terms, outsiders are refused, and no public record carries an amount or invoice number.</td></tr>
+</tbody></table></div>
+
+<h3>Fraud holds: <span class="file">chaincode/fraudhold/contract_test.go</span> (12)</h3>
+<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
+<tr><td><code>TestProrata</code></td><td>The split by loss, capping, redistributing a capped share, and rounding paise so the total is exact.</td></tr>
+<tr><td><code>TestTrace</code></td><td>The trace shows each hop with what moved on and what can still be held.</td></tr>
+<tr><td><code>TestTransferRules</code></td><td>Only the receiving bank records; a first hop needs a citing complaint; hops must leave the right account; onward transfers carry only what was left.</td></tr>
+<tr><td><code>TestHoldNeedsLegalBasis</code></td><td>No provision, no case reference, an unaccepted provision or a mismatched case reference are each refused.</td></tr>
+<tr><td><code>TestHoldIsLimitedToTheDisputedAmount</code></td><td>Holds can't exceed what's still traceable or touch another victim's money; the full loss can be held across two banks.</td></tr>
+<tr><td><code>TestHoldEndorsedOnlyByHoldingBankAndInvestigator</code></td><td>Any other org's peer refuses to endorse; another bank can't request it; the Investigator's and the holding bank's peers both accept.</td></tr>
+<tr><td><code>TestDuplicateHoldFromAnIndependentComplaint</code></td><td>A second complaint citing the same payment is flagged, and its hold refused; the funds stay held once.</td></tr>
+<tr><td><code>TestReleaseHold</code></td><td>Only the Investigator releases, with a reason, once; the funds can then be held again.</td></tr>
+<tr><td><code>TestProRataRecoveryAndRepayment</code></td><td>The whole recovery: who may order it, limits, the 60:40 split, freed amount, two holds on one transfer, repayment by each victim's bank, completion, and a later hold on the money that moved on.</td></tr>
+<tr><td><code>TestComplaintRules</code></td><td>Only the victim's bank files, with the right endorsers, a case reference, cited payments and private details.</td></tr>
+<tr><td><code>TestCaseDetailsArePrivate</code></td><td>The Investigator and victim's bank read details; the mule's bank and others can't; no public record holds a name.</td></tr>
+<tr><td><code>TestProvisions</code></td><td>Only the Investigator sets the accepted provisions, and holds follow the list.</td></tr>
+</tbody></table></div>
+
+<h3>Health measurement: <span class="file">services/internal/health/health_test.go</span> (3)</h3>
+<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
+<tr><td><code>TestDegradedMatchesChaincodeThresholds</code></td><td>The switch's rule gives the same answers as the contract's for the same numbers.</td></tr>
+<tr><td><code>TestMeterWindowAndP95</code></td><td>Counting within a time window, the 95th-percentile time, and pruning old samples.</td></tr>
+<tr><td><code>TestTimeoutIsNotAlsoAFailure</code></td><td>A timed-out request counts once, as a timeout.</td></tr>
+</tbody></table></div>
+
+<h2 id="glossary">Glossary</h2>
+<div class="tablewrap"><table><tbody>
+<tr><td><b>Chaincode</b></td><td>Fabric's and Drunix's word for a smart contract: the code in <span class="file">chaincode/</span>.</td></tr>
+<tr><td><b>Endorse</b></td><td>A peer runs a contract function and signs the result.</td></tr>
+<tr><td><b>Endorsement policy</b></td><td>Which orgs must endorse before a change counts. Checked by the validation service.</td></tr>
+<tr><td><b>Event</b></td><td>A message a contract attaches to a transaction with <code>SetEvent</code>, delivered to listeners once the block commits.</td></tr>
+<tr><td><b>Gateway</b></td><td>The Fabric client API services use to submit, query and listen (<code>github.com/hyperledger/fabric-gateway</code>).</td></tr>
+<tr><td><b>MSP / MSP ID</b></td><td>An organisation's identity on the network, such as <code>BankBOrgMSP</code>.</td></tr>
+<tr><td><b>MVCC conflict</b></td><td>A transaction read a key that another transaction in the same block changed first. It is rejected; nothing is written; it can be retried.</td></tr>
+<tr><td><b>Paise</b></td><td>All amounts in the code are in paise (₹1 = 100 paise), so no fractions are ever needed.</td></tr>
+<tr><td><b>Private data collection</b></td><td>A set of keys stored only by member orgs. Defined in a <span class="file">collections_config.json</span>.</td></tr>
+<tr><td><b>RRN</b></td><td>The reference number of a UPI payment. Settlement is keyed by it.</td></tr>
+<tr><td><b>Transient data</b></td><td>Private input sent with a transaction that reaches the contract but is never stored in a block.</td></tr>
+<tr><td><b>World state</b></td><td>The current value of every key, kept by each org in its own YugabyteDB table (one per contract).</td></tr>
+</tbody></table></div>
+</main>
+</div>

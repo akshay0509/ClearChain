@@ -37,6 +37,8 @@ services/
   internal/                  Gateway connection, retries, flag cache, health measurement
   demo-pillar{1,2,3,4}.sh    Scripted demos
   recon.sh                   SQL reconciliation of the operator's settlement file against the ledger
+docs/
+  code-walkthrough.html      Every demo step traced to the functions that run it; all unit tests explained
 tools/
   deploy-contracts.sh        Deploys all four contracts with their policies
   wsl-sync.sh                Copies a Windows working copy into WSL with Linux line endings
