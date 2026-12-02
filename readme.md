@@ -36,9 +36,11 @@ services/
   cmd/probe/                 Checks cross-org endorsement and event delivery
   internal/                  Gateway connection, retries, flag cache, health measurement
   demo-pillar{1,2,3,4}.sh    Scripted demos
+  demo-present.sh            Starts the workbench for a presentation
   recon.sh                   SQL reconciliation of the operator's settlement file against the ledger
 docs/
   code-walkthrough.html      Every demo step traced to the functions that run it; all unit tests explained
+  WHAT_WAS_DONE.md           Record of the project and of the 27 November workbench changes
 tools/
   deploy-contracts.sh        Deploys all four contracts with their policies
   wsl-sync.sh                Copies a Windows working copy into WSL with Linux line endings
@@ -78,7 +80,7 @@ Bank A and Bank B also issue certificates to the supply-chain suppliers (`User2`
 - **Commit events come from the committing peer.** Lite peers keep no ledger. Clients submit through the lite peer and subscribe to events through the committing peer.
 - **The block cut time is `ORDERER_GENERAL_DRUNIX_BLOCKCUTTIME`.** The upstream compose sets `ORDERER_GENERAL_BLOCKCUTTIME`, which Drunix does not read. ClearChain sets 0.5 s, which brings a commit from about 2.1 s down to about 0.6 s.
 - **The orderer's data must be on its volume.** The upstream compose put the orderer's ledger and Raft log inside the container, so recreating it lost the channel. ClearChain's compose keeps them on the volume.
-- **A contract's first use on an org can race.** The lite peer and committing peer can both try to create the contract's table; the clients retry that error.
+- **A contract's first use on an org can crash a peer.** Drunix creates a contract's table in an org's database the first time either of that org's peers needs it. If the lite peer and the committing peer do it at the same moment, the committing peer panics with `SQLSTATE 42710` and stops. `tools/deploy-contracts.sh` prevents this with a warm-up: straight after deploying, it reads once through each installing org's lite peer, one at a time, so every table exists before real traffic starts. It reports `warm-up: tables ready` for each contract. If a committing peer does stop (`docker ps -a` shows a `cp.` container as Exited), restart it with `docker start cp.<org>`; it catches up on the blocks it missed.
 
 ## One-time setup
 
@@ -200,6 +202,8 @@ Start the network, deploy the contracts, and build `./bin` before using the appl
 
 ### Unit tests
 
+69 tests: 52 on the four contracts, 3 on the switch's health measurement and 14 on the workbench. Each is explained in [docs/code-walkthrough.html](docs/code-walkthrough.html).
+
 ```bash
 for m in chaincode/healthflag chaincode/settlement chaincode/supplychain chaincode/fraudhold services; do (cd ~/ClearChain/$m && go test ./...); done
 ```
@@ -227,7 +231,7 @@ for m in chaincode/healthflag chaincode/settlement chaincode/supplychain chainco
 
 ### How it works
 
-- **Two independent measurements.** The switch and NPCI each measure a bank from the payments they send it, and each writes its own observation to the ledger.
+- **Two independent measurements.** The switch and NPCI each measure a bank from the payments they send it, and each writes its own observation to the ledger. The numbers are sent as transient data and stored in the `healthObservations` private collection, so only Switch and NPCI can read them; the public flag shows the status and reason.
 - **Proposal with a built-in check.** Only a switch can propose a flag change. The contract rejects it unless NPCI's recent observation also shows the bank degraded, and the endorsement policy requires NPCI's peer to sign.
 - **The bank has no say over its status.** It can only choose what switches do while it is degraded: fail the payment at once, or hold and retry for a set time.
 - **Routing never waits on the ledger.** The switch reads a local in-memory cache that commit events keep current.
@@ -346,6 +350,5 @@ Health measurements are private in the current chaincode. Earlier ledger data wr
 
 ### Known gaps in the network scripts
 
-- `scripts/deployCCAAS.sh` (chaincode-as-a-service) still handles only Switch and NPCI. Use `deployCC` or `tools/deploy-contracts.sh`.
 - `crypto-config/` under `clearchain-test-network` holds unused sample certificates and keys from upstream and can be deleted.
 - Database and KeyDB credentials are development defaults.
