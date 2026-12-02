@@ -92,9 +92,10 @@ say "3. The same RRN arrives again"
 echo "at the same switch:"
 curl -s -X POST localhost:9100/pay -d "{\"rrn\":\"$RRN\",\"payerBank\":\"BANKA\",\"payeeBank\":\"SPONSORBANK\",\"amount\":100000,\"merchantId\":\"M001\"}" | jq -c '{rrn, outcome, reason, debited}'
 echo "at a different switch, which has never seen it:"
-curl -s -X POST localhost:9110/pay -d "{\"rrn\":\"$RRN\",\"payerBank\":\"BANKA\",\"payeeBank\":\"SPONSORBANK\",\"amount\":100000,\"merchantId\":\"M001\"}" | jq -c '{rrn, outcome}'
-wait_until "ledger refusing the duplicate" 20 sh -c "curl -s localhost:9110/state | jq -e '.settlement.duplicatesRefusedByLedger >= 1'" || fail "ledger did not refuse the duplicate record"
-echo "   the chaincode refused to record it a second time: $(curl -s localhost:9110/state | jq -c '.settlement')"
+SECOND_RESULT=$(curl -s -X POST localhost:9110/pay -d "{\"rrn\":\"$RRN\",\"payerBank\":\"BANKA\",\"payeeBank\":\"SPONSORBANK\",\"amount\":100000,\"merchantId\":\"M001\"}")
+echo "$SECOND_RESULT" | jq -c '{rrn, outcome, reason, debited}'
+echo "$SECOND_RESULT" | jq -e '.outcome == "DUPLICATE" and .debited == false' > /dev/null || fail "second switch did not reject the already-debited RRN"
+echo "   the payer bank recognized the RRN; no second debit or settlement record was created"
 echo "a second payout request for it:"
 curl -s -X POST "localhost:9104/payout/$RRN" | grep -o 'duplicate[^"|]*' | head -n 1 | grep . | sed 's/^/   refused: /' || fail "duplicate payout was not refused"
 L aggregator settlement GetPayment "$RRN" | jq -r '"still one payment, status \(.status), paid out once at \(.paidOutAt)"'

@@ -211,26 +211,26 @@ func (s *server) handleOp(w http.ResponseWriter, r *http.Request) {
 		case "debit":
 			if existing.Debited {
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "credit":
 			if existing.Credited {
 				b.mu.Unlock()
 				s.notifyCredit(bankID, req)
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "reverse":
 			if existing.Reversed {
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "return":
 			if existing.Returned {
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "payout":
@@ -241,19 +241,19 @@ func (s *server) handleOp(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "supplier-credit":
 			if existing.SupplierCredited && existing.BatchRef == req.BatchRef {
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		case "supplier-debit":
 			if existing.SupplierDebited {
 				b.mu.Unlock()
-				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
+				writeJSON(w, map[string]any{"status": "OK", "rrn": req.RRN, "idempotent": true})
 				return
 			}
 		}

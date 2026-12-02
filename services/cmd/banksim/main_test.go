@@ -109,6 +109,34 @@ func TestBankOperationsAreIdempotentAndRejectRRNReuse(t *testing.T) {
 	}
 }
 
+func TestIdempotentOperationReturnsJSONBoolean(t *testing.T) {
+	_, mux := paymentTestServer(t)
+	req := payReq{RRN: "RRN-000003", Amount: 1000, PayerBank: "BANKA", PayeeBank: "BANKB"}
+	if code := paymentOp(t, mux, "BANKA", "debit", req); code != http.StatusOK {
+		t.Fatalf("initial debit status %d, want 200", code)
+	}
+
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpReq := httptest.NewRequest(http.MethodPost, "/bank/BANKA/debit", bytes.NewReader(raw))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httpReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("idempotent debit status %d, want 200", rec.Code)
+	}
+	var response struct {
+		Idempotent *bool `json:"idempotent"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Idempotent == nil || !*response.Idempotent {
+		t.Fatalf("idempotent response must contain JSON boolean true, got %s", rec.Body.String())
+	}
+}
+
 func TestBankCreditRequiresMatchingDebit(t *testing.T) {
 	_, mux := paymentTestServer(t)
 	req := payReq{RRN: "RRN-000002", Amount: 1000, PayerBank: "BANKA", PayeeBank: "BANKB"}

@@ -342,18 +342,30 @@ func (s *paySwitch) call(ctx context.Context, bank, op string, req payRequest) (
 		if readErr != nil {
 			log.Printf("%s: read %s response for %s: %v", s.name, op, req.RRN, readErr)
 		} else {
-			var result struct {
-				Idempotent bool `json:"idempotent"`
-			}
-			if err := json.Unmarshal(raw, &result); err == nil {
-				idempotent = result.Idempotent
-			}
+			idempotent = bankResponseIsIdempotent(raw)
 		}
 	}
 	if op != "reverse" {
 		s.meter.Record(bank, elapsed, timedOut, !ok)
 	}
 	return ok, timedOut, idempotent
+}
+
+func bankResponseIsIdempotent(raw []byte) bool {
+	var response struct {
+		Idempotent json.RawMessage `json:"idempotent"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return false
+	}
+
+	var value bool
+	if err := json.Unmarshal(response.Idempotent, &value); err == nil {
+		return value
+	}
+	// Older bank simulators encoded this field as the string "true".
+	var legacyValue string
+	return json.Unmarshal(response.Idempotent, &legacyValue) == nil && legacyValue == "true"
 }
 
 func (s *paySwitch) finish(res payResult, start time.Time, decision time.Duration) payResult {
