@@ -214,7 +214,7 @@ func run(bankURL string) error {
 	now := time.Now().Unix()
 	accepted := now - 12*day // goods were accepted 12 days ago
 	run := strconv.FormatInt(now, 10)
-	chain, ob1, ob2, ob3 := "PO-"+run, "PO-"+run+"-1", "PO-"+run+"-2", "PO-"+run+"-3"
+	chain, paymentRef, ob1, ob2, ob3 := "PO-"+run, "UTR"+run, "PO-"+run+"-1", "PO-"+run+"-2", "PO-"+run+"-3"
 	d := func(t int64) string { return strconv.FormatInt(t, 10) }
 
 	say("The buyer opens chain %s: it owes Tier-1 %s", chain, rupees(100_000_000))
@@ -319,10 +319,10 @@ func run(bankURL string) error {
 	}
 
 	say("The buyer releases one payment of %s", rupees(100_000_000))
-	if err := expectRefusal("Tier-1 releasing the buyer's payment", third(t1.submit("ReleasePayment", 0, "", chain, "UTR"+run))); err != nil {
+	if err := expectRefusal("Tier-1 releasing the buyer's payment", third(t1.submit("ReleasePayment", 0, "", chain, paymentRef))); err != nil {
 		return err
 	}
-	// The buyer's bank listens for the release and moves the money.
+	// Listen for the release instruction before submitting it.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events, closeEvents, err := fabric.Events(ctx, "buyer", channel, chaincode, false)
@@ -331,7 +331,7 @@ func run(bankURL string) error {
 	}
 	defer closeEvents()
 
-	_, commit, err := buyer.submit("ReleasePayment", 0, "", chain, "UTR"+run)
+	_, commit, err := buyer.submit("ReleasePayment", 0, "", chain, paymentRef)
 	if err != nil {
 		return fmt.Errorf("release: %w", err)
 	}
@@ -361,6 +361,19 @@ func run(bankURL string) error {
 	if err := json.Unmarshal(raw, &rel); err != nil {
 		return err
 	}
+	raw, err = buyer.c.EvaluateTransaction("GetParty", "ANCHOR")
+	if err != nil {
+		return fmt.Errorf("read buyer bank: %w", err)
+	}
+	var buyerParty struct {
+		BankID string `json:"bankId"`
+	}
+	if err := json.Unmarshal(raw, &buyerParty); err != nil {
+		return err
+	}
+	if buyerParty.BankID == "" {
+		return errors.New("buyer bank is missing from the party record")
+	}
 	fmt.Printf("   %-7s %-19s %-6s %14s %14s %14s\n", "tier", "party", "bank", "owed from above", "passed down", "credited")
 	var sum int64
 	for _, c := range rel.Credits {
@@ -378,64 +391,132 @@ func run(bankURL string) error {
 	}
 	var view struct {
 		Chain struct {
-			Status      string `json:"status"`
-			ReleaseTxID string `json:"releaseTxId"`
+			Status string `json:"status"`
 		} `json:"chain"`
 		Obligations []struct {
 			ObligationID string `json:"obligationId"`
 			Status       string `json:"status"`
-			PaidAt       int64  `json:"paidAt"`
-			PaidOnTime   bool   `json:"paidOnTime"`
 		} `json:"obligations"`
 	}
 	if err := json.Unmarshal(raw, &view); err != nil {
 		return err
 	}
-	for _, o := range view.Obligations {
-		if o.Status != "PAID" || o.PaidAt != view.Obligations[0].PaidAt {
-			return fmt.Errorf("obligation %s is %s, not paid in the same commit", o.ObligationID, o.Status)
-		}
-		fmt.Printf("   %s  PAID at %s, within the statutory period: %v\n", o.ObligationID, time.Unix(o.PaidAt, 0).Format("15:04:05"), o.PaidOnTime)
-	}
+	fmt.Printf("   chain status after instructions: %s; obligations remain unpaid until bank confirmations\n", view.Chain.Status)
 
 	if bankURL != "" {
-		say("The buyer's bank sees the release event and credits each supplier's bank")
+		say("The buyer bank debits once; banks execute nonzero supplier transfers, then parties confirm them")
 		select {
 		case ev := <-events:
 			fmt.Printf("   event %s from block %d: %s\n", ev.EventName, ev.BlockNumber, ev.Payload)
 		case <-time.After(15 * time.Second):
-			return errors.New("no release event within 15s")
+			return errors.New("release incomplete: no release-started event within 15s")
 		}
+		debitBody, _ := json.Marshal(map[string]any{"rrn": paymentRef, "amount": rel.Total, "payerBank": buyerParty.BankID})
+		debitResp, err := http.Post(bankURL+"/bank/"+buyerParty.BankID+"/supplier-debit", "application/json", bytes.NewReader(debitBody))
+		if err != nil {
+			return fmt.Errorf("release incomplete: buyer debit: %w", err)
+		}
+		if debitResp.StatusCode < http.StatusOK || debitResp.StatusCode >= http.StatusMultipleChoices {
+			debitResp.Body.Close()
+			return fmt.Errorf("release incomplete: buyer debit returned HTTP %s", debitResp.Status)
+		}
+		debitResp.Body.Close()
+		debitCheck, err := http.Get(bankURL + "/bank/" + buyerParty.BankID + "/payment/" + paymentRef)
+		if err != nil {
+			return fmt.Errorf("release incomplete: verify buyer debit: %w", err)
+		}
+		if debitCheck.StatusCode < http.StatusOK || debitCheck.StatusCode >= http.StatusMultipleChoices {
+			debitCheck.Body.Close()
+			return fmt.Errorf("release incomplete: verify buyer debit returned HTTP %s", debitCheck.Status)
+		}
+		var debitRecord struct {
+			SupplierDebited bool  `json:"supplierDebited"`
+			Amount          int64 `json:"amount"`
+		}
+		decodeErr := json.NewDecoder(debitCheck.Body).Decode(&debitRecord)
+		debitCheck.Body.Close()
+		if decodeErr != nil || !debitRecord.SupplierDebited || debitRecord.Amount != rel.Total {
+			return fmt.Errorf("release incomplete: buyer bank did not record the expected debit (debited=%v amount=%d expected=%d)", debitRecord.SupplierDebited, debitRecord.Amount, rel.Total)
+		}
+		fmt.Printf("   buyer bank %s debited %s once (ref %s)\n", buyerParty.BankID, rupees(debitRecord.Amount), paymentRef)
 		for _, c := range rel.Credits {
-			ref := "UTR" + run + "-" + c.PartyID
-			body, _ := json.Marshal(map[string]any{"rrn": ref, "amount": c.Net})
-			resp, err := http.Post(bankURL+"/bank/"+c.BankID+"/credit", "application/json", bytes.NewReader(body))
+			creditor := map[string]*actor{"TIER1": t1, "TIER2": t2, "TIER3": t3}[c.PartyID]
+			if creditor == nil {
+				return fmt.Errorf("release incomplete: no signing identity for credited party %s", c.PartyID)
+			}
+			if c.Net == 0 {
+				fmt.Printf("   %s at %-6s net is zero; no external transfer required\n", c.Name, c.BankID)
+				continue
+			}
+			ref := paymentRef + "-" + c.PartyID
+			body, _ := json.Marshal(map[string]any{"rrn": ref, "batchRef": paymentRef, "amount": c.Net, "payerBank": buyerParty.BankID, "payeeBank": c.BankID})
+			resp, err := http.Post(bankURL+"/bank/"+c.BankID+"/supplier-credit", "application/json", bytes.NewReader(body))
 			if err != nil {
-				return fmt.Errorf("credit %s: %w", c.PartyID, err)
+				return fmt.Errorf("release incomplete: credit %s: %w", c.PartyID, err)
+			}
+			if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+				resp.Body.Close()
+				return fmt.Errorf("release incomplete: credit %s returned HTTP %s", c.PartyID, resp.Status)
 			}
 			resp.Body.Close()
 			check, err := http.Get(bankURL + "/bank/" + c.BankID + "/payment/" + ref)
 			if err != nil {
-				return err
+				return fmt.Errorf("release incomplete: verify credit %s: %w", c.PartyID, err)
+			}
+			if check.StatusCode < http.StatusOK || check.StatusCode >= http.StatusMultipleChoices {
+				check.Body.Close()
+				return fmt.Errorf("release incomplete: verify credit %s returned HTTP %s", c.PartyID, check.Status)
 			}
 			var rec struct {
-				Credited bool  `json:"credited"`
-				Amount   int64 `json:"amount"`
+				SupplierCredited bool  `json:"supplierCredited"`
+				Amount           int64 `json:"amount"`
 			}
-			json.NewDecoder(check.Body).Decode(&rec)
+			decodeErr := json.NewDecoder(check.Body).Decode(&rec)
 			check.Body.Close()
-			fmt.Printf("   %s at %-6s credited=%v %s  (ref %s)\n", c.Name, c.BankID, rec.Credited, rupees(rec.Amount), ref)
+			if decodeErr != nil || !rec.SupplierCredited || rec.Amount != c.Net {
+				return fmt.Errorf("release incomplete: bank did not confirm the expected credit for %s (credited=%v amount=%d expected=%d)", c.PartyID, rec.SupplierCredited, rec.Amount, c.Net)
+			}
+			fmt.Printf("   %s at %-6s simulator credited %s (ref %s)\n", c.Name, c.BankID, rupees(rec.Amount), ref)
+			if _, _, err := creditor.submit("ConfirmCredit", 0, "", chain, c.PartyID); err != nil {
+				return fmt.Errorf("release incomplete: record bank confirmation for %s: %w", c.PartyID, err)
+			}
+			if err := settle("GetChain", chain); err != nil {
+				return fmt.Errorf("release incomplete: %w", err)
+			}
+			fmt.Printf("   %s submitted bank confirmation as %s\n", c.PartyID, creditor.name)
 		}
+		raw, err = buyer.c.EvaluateTransaction("GetChain", chain)
+		if err != nil {
+			return fmt.Errorf("release incomplete: read final chain state: %w", err)
+		}
+		if err := json.Unmarshal(raw, &view); err != nil {
+			return err
+		}
+		if view.Chain.Status != "RELEASED" {
+			return fmt.Errorf("release incomplete: chain %s remains %s", chain, view.Chain.Status)
+		}
+		for _, o := range view.Obligations {
+			if o.Status != "PAID" {
+				return fmt.Errorf("release incomplete: obligation %s remains %s", o.ObligationID, o.Status)
+			}
+			fmt.Printf("   %s  PAID after all bank confirmations\n", o.ObligationID)
+		}
+	} else {
+		fmt.Printf("\nRelease incomplete: bank credits were skipped; chain %s remains %s and obligations are not paid.\n", chain, view.Chain.Status)
 	}
 
 	say("A second release of the same chain")
-	if err := expectRefusal("the buyer releasing the same chain again", third(buyer.submit("ReleasePayment", 0, "", chain, "UTR"+run+"B"))); err != nil {
+	if err := expectRefusal("the buyer releasing the same chain again", third(buyer.submit("ReleasePayment", 0, "", chain, paymentRef+"B"))); err != nil {
 		return err
 	}
 	if err := deadlineView(buyer, chain, 0); err != nil {
 		return err
 	}
-	fmt.Println("\nSupply-chain demo complete.")
+	if bankURL == "" {
+		fmt.Println("\nSupply-chain demo complete (release remains incomplete).")
+	} else {
+		fmt.Println("\nSupply-chain demo complete.")
+	}
 	return nil
 }
 

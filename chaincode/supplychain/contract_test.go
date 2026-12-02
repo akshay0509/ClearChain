@@ -229,9 +229,14 @@ func TestPartyRegistration(t *testing.T) {
 	w.wantErr(reg(stranger, "S9", RoleSupplier, "12345", ClassMicro, hashA), "udyam must look like")
 	w.wantErr(reg(stranger, "S9", RoleSupplier, "UDYAM-MH-12-0000009", "LARGE", hashA), "class must be")
 	w.wantErr(reg(stranger, "S9", RoleSupplier, "UDYAM-MH-12-0000009", ClassMicro, "ACC123"), "never stored")
+	w.wantErr(w.cc.RegisterParty(w.as(t1User, 0, ""), "S9", "Name", RoleSupplier,
+		"UDYAM-MH-12-0000009", ClassMicro, "BANKB", hashA), "does not match the caller's registered bank MSP")
+	w.wantErr(w.cc.RegisterParty(w.as(stranger, 0, ""), "S9", "Name", RoleSupplier,
+		"UDYAM-MH-12-0000009", ClassMicro, "BANKC", hashA), "bankId must be")
 	w.wantErr(reg(stranger, "TIER1", RoleSupplier, "UDYAM-MH-12-0000009", ClassMicro, hashA), "already registered")
 	// One identity cannot hold two places.
-	w.wantErr(reg(t1User, "S9", RoleSupplier, "UDYAM-MH-12-0000009", ClassMicro, hashA), "already registered as party TIER1")
+	w.wantErr(w.cc.RegisterParty(w.as(t1User, 0, ""), "S9", "Name", RoleSupplier,
+		"UDYAM-MH-12-0000009", ClassMicro, "BANKA", hashA), "already registered as party TIER1")
 	w.must(reg(stranger, "S9", RoleSupplier, "UDYAM-MH-12-0000009", ClassMicro, hashA))
 }
 
@@ -258,6 +263,17 @@ func TestOnlyTheDebtorCanCommitItsOwnMoney(t *testing.T) {
 	// TIER2's place is not approved yet, so it cannot pass anything down.
 	_, err = w.cc.RegisterObligation(w.as(t2User, 100, "INV"), "OB3", "CH1", "TIER3", t0, 0, t0+15*day)
 	w.wantErr(err, "has not been approved yet")
+}
+
+func TestDownstreamAmountsCannotOverflowTheParentObligation(t *testing.T) {
+	w := setup(t)
+	maxAmount := int64(^uint64(0) >> 1)
+	_, err := w.cc.CreateChain(w.as(buyerUser, maxAmount, "INV-MAX"), "CH-MAX", "OB-MAX", "TIER1", t0, 30, t0+30*day)
+	w.must(err)
+	_, err = w.cc.RegisterObligation(w.as(t1User, maxAmount, "INV-CHILD"), "OB-CHILD", "CH-MAX", "TIER2", t0, 30, t0+30*day)
+	w.must(err)
+	_, err = w.cc.RegisterObligation(w.as(t1User, 1, "INV-OVERFLOW"), "OB-OVERFLOW", "CH-MAX", "TIER3", t0, 30, t0+30*day)
+	w.wantErr(err, "cannot pass down 1 more")
 }
 
 func TestApprovalComesFromTheTierAbove(t *testing.T) {
@@ -316,7 +332,7 @@ func TestChainSupportsMoreThanThreeSupplierTiers(t *testing.T) {
 		creditorID, obligationID, invoice string
 		amount                            int64
 	}{
-		{t1User, buyerUser, "TIER2", "OB2", "INV-2", 900_000},
+		{t1User, buyerUser, "TIER2", "OB2", "INV-2", 1_000_000},
 		{t2User, t1User, "TIER3", "OB3", "INV-3", 800_000},
 		{t3User, t2User, "TIER4", "OB4", "INV-4", 700_000},
 		{t4, t3User, "TIER5", "OB5", "INV-5", 600_000},
@@ -335,12 +351,33 @@ func TestChainSupportsMoreThanThreeSupplierTiers(t *testing.T) {
 	}
 	chain, err := w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH-N", "UTR-N")
 	w.must(err)
-	if chain.Status != ChainReleased || len(chain.CreditedParties) != 5 {
-		t.Fatalf("expected all five supplier tiers to be credited, got %+v", chain)
+	if chain.Status != ChainReleasing || len(chain.CreditedParties) != 5 {
+		t.Fatalf("expected all five supplier tiers to have transfer instructions, got %+v", chain)
+	}
+	rel, err := w.cc.GetRelease(w.as(buyerUser, 0, ""), "CH-N")
+	w.must(err)
+	foundZero := false
+	for _, credit := range rel.Credits {
+		if credit.PartyID == "TIER1" {
+			foundZero = credit.Net == 0 && credit.Confirmed
+		}
+	}
+	if !foundZero {
+		t.Fatal("TIER1's zero-net credit should be complete without external confirmation")
+	}
+	for _, step := range []struct {
+		id string
+		u  who
+	}{{"TIER2", t2User}, {"TIER3", t3User}, {"TIER4", t4}, {"TIER5", t5}} {
+		chain, err = w.cc.ConfirmCredit(w.as(step.u, 0, ""), "CH-N", step.id)
+		w.must(err)
+	}
+	if chain.Status != ChainReleased {
+		t.Fatalf("all nonzero credits confirmed should complete the chain: %+v", chain)
 	}
 }
 
-func TestReleasePaysEveryApprovedTierInOneTransaction(t *testing.T) {
+func TestReleaseWaitsForEveryApprovedTierBankConfirmation(t *testing.T) {
 	w := setup(t)
 	w.chain()
 
@@ -351,13 +388,13 @@ func TestReleasePaysEveryApprovedTierInOneTransaction(t *testing.T) {
 	chain, err := w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH1", "UTR-777")
 	w.must(err)
 	releaseTx := w.stub.txID
-	if w.stub.eventName != EventReleased {
-		t.Fatalf("release should emit %s", EventReleased)
+	if w.stub.eventName != EventReleaseStarted {
+		t.Fatalf("pending release should emit %s", EventReleaseStarted)
 	}
 	if strings.Contains(string(w.stub.event), "0000") {
 		t.Fatalf("the public event must not carry amounts: %s", w.stub.event)
 	}
-	if chain.Status != ChainReleased || strings.Join(chain.CreditedParties, ",") != "TIER1,TIER2,TIER3" {
+	if chain.Status != ChainReleasing || strings.Join(chain.CreditedParties, ",") != "TIER1,TIER2,TIER3" {
 		t.Fatalf("unexpected chain after release: %+v", chain)
 	}
 
@@ -378,13 +415,43 @@ func TestReleasePaysEveryApprovedTierInOneTransaction(t *testing.T) {
 	view, err := w.cc.GetChain(w.as(outsider, 0, ""), "CH1")
 	w.must(err)
 	for _, o := range view.Obligations {
+		if o.Status != ObReleasing || o.PaidAt != 0 {
+			t.Errorf("%s should remain unpaid pending bank confirmation: %+v", o.ObligationID, o)
+		}
+	}
+	chain, err = w.cc.ConfirmCredit(w.as(t1User, 0, ""), "CH1", "TIER1")
+	w.must(err)
+	if chain.Status != ChainReleasing || w.stub.eventName != EventCreditConfirmed {
+		t.Fatalf("one confirmation must leave the chain incomplete and emit %s: %+v", EventCreditConfirmed, chain)
+	}
+	_, err = w.cc.ConfirmCredit(w.as(t2User, 0, ""), "CH1", "TIER1")
+	w.wantErr(err, "only credited party TIER1")
+	// A mismatched bank MSP cannot use the credited party's certificate.
+	_, err = w.cc.ConfirmCredit(w.as(who{"BankAOrgMSP", t2User.cert}, 0, ""), "CH1", "TIER2")
+	w.wantErr(err, "registered bank MSP")
+	for _, step := range []struct {
+		id string
+		u  who
+	}{{"TIER2", t2User}, {"TIER3", t3User}} {
+		chain, err = w.cc.ConfirmCredit(w.as(step.u, 0, ""), "CH1", step.id)
+		w.must(err)
+	}
+	if chain.Status != ChainReleased || w.stub.eventName != EventReleased {
+		t.Fatalf("all confirmations should complete the chain and emit %s: %+v", EventReleased, chain)
+	}
+	if _, err = w.cc.ConfirmCredit(w.as(t1User, 0, ""), "CH1", "TIER1"); err != nil {
+		t.Fatalf("a repeated confirmation should be idempotent: %v", err)
+	}
+	view, err = w.cc.GetChain(w.as(outsider, 0, ""), "CH1")
+	w.must(err)
+	for _, o := range view.Obligations {
 		if o.Status != ObPaid || o.PaidAt != t0+10*day || !o.PaidOnTime {
-			t.Errorf("%s should be paid on time in the release: %+v", o.ObligationID, o)
+			t.Errorf("%s should be paid after all confirmations: %+v", o.ObligationID, o)
 		}
 	}
 
 	_, err = w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH1", "UTR-778")
-	w.wantErr(err, "duplicate: chain CH1 was already released with payment UTR-777")
+	w.wantErr(err, "duplicate: chain CH1 already has a release with payment UTR-777")
 	_, err = w.cc.RegisterObligation(w.as(t3User, 1, "INV"), "OB4", "CH1", "TIER2", t0, 0, t0+15*day)
 	w.wantErr(err, "must be registered before the buyer pays")
 }
@@ -397,6 +464,8 @@ func TestUnapprovedObligationIsLeftOut(t *testing.T) {
 	_, err = w.cc.RegisterObligation(w.as(t1User, 60_000_000, "INV-T1-9"), "OB2", "CH1", "TIER2", t0, 30, t0+30*day)
 	w.must(err)
 	_, err = w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH1", "UTR-1")
+	w.must(err)
+	_, err = w.cc.ConfirmCredit(w.as(t1User, 0, ""), "CH1", "TIER1")
 	w.must(err)
 	rel, err := w.cc.GetRelease(w.as(buyerUser, 0, ""), "CH1")
 	w.must(err)
@@ -432,6 +501,13 @@ func TestLatePaymentIsRecorded(t *testing.T) {
 	w.stub.now = t0 + 20*day // OB3 (micro, nothing agreed) was due on day 15
 	_, err := w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH1", "UTR-9")
 	w.must(err)
+	for _, step := range []struct {
+		id string
+		u  who
+	}{{"TIER1", t1User}, {"TIER2", t2User}, {"TIER3", t3User}} {
+		_, err = w.cc.ConfirmCredit(w.as(step.u, 0, ""), "CH1", step.id)
+		w.must(err)
+	}
 	ob3, err := loadObligation(w.as(buyerUser, 0, ""), "OB3")
 	w.must(err)
 	if ob3.PaidOnTime || ob3.DaysLate != 5 {
@@ -487,6 +563,13 @@ func TestDeadlineView(t *testing.T) {
 	// Paid obligations drop out of the view.
 	_, err = w.cc.ReleasePayment(w.as(buyerUser, 0, ""), "CH1", "UTR-1")
 	w.must(err)
+	for _, step := range []struct {
+		id string
+		u  who
+	}{{"TIER1", t1User}, {"TIER2", t2User}, {"TIER3", t3User}} {
+		_, err = w.cc.ConfirmCredit(w.as(step.u, 0, ""), "CH1", step.id)
+		w.must(err)
+	}
 	rows, err = w.cc.DeadlineView(w.as(buyerUser, 0, ""), t0+13*day, 3)
 	w.must(err)
 	if len(rows) != 0 {

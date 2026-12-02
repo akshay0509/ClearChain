@@ -45,16 +45,46 @@ type credit struct {
 	at     time.Time
 }
 
+type creditJournalEntry struct {
+	Bank     string `json:"bank"`
+	RRN      string `json:"rrn"`
+	Amount   int64  `json:"amount"`
+	Returned bool   `json:"returned"`
+}
+
+type bankPaymentState struct {
+	Credited         bool  `json:"credited"`
+	Returned         bool  `json:"returned"`
+	SupplierCredited bool  `json:"supplierCredited"`
+	Amount           int64 `json:"amount"`
+}
+
+func validCreditRRN(v string) bool {
+	if len(v) < 6 || len(v) > 40 {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 type adapter struct {
 	banks     string
 	contracts map[string]*client.Contract // by bank
 
-	credits chan credit
+	credits        chan credit
+	creditMu       sync.Mutex
+	creditInFlight map[string]bool
+	creditDone     map[string]bool
 
 	confirmed   atomic.Int64
 	confirmFail atomic.Int64
 	confirmDup  atomic.Int64
 	paidOut     atomic.Int64
+	payoutFail  atomic.Int64
 
 	mu         sync.Mutex
 	creditAt   map[string]time.Time // sponsor-bank credits awaiting payout, by RRN
@@ -63,28 +93,243 @@ type adapter struct {
 	lastCycles []json.RawMessage
 }
 
-// confirmWorker tells the ledger a credit has landed. The switch records the
-// payment on its own schedule, so the record may not be there yet: wait for it.
-func (a *adapter) confirmWorker() {
-	for c := range a.credits {
-		contract := a.contracts[c.Bank]
-		var err error
-		for attempt := 0; attempt < 120; attempt++ {
-			_, _, err = fabric.SubmitRetry(contract, 5, "ConfirmCredit", c.RRN)
-			if err == nil || !fabric.Mentions(err, "is not recorded") {
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
+func (a *adapter) payMerchant(ctx context.Context, rrn string, amount int64) error {
+	body, err := json.Marshal(struct {
+		RRN    string `json:"rrn"`
+		Amount int64  `json:"amount"`
+	}{RRN: rrn, Amount: amount})
+	if err != nil {
+		return fmt.Errorf("encode payout request: %w", err)
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.banks+"/bank/SPONSORBANK/payout", bytes.NewReader(body))
+		if err != nil {
+			return fmt.Errorf("create payout request: %w", err)
 		}
-		switch {
-		case err == nil:
-			a.confirmed.Add(1)
-		case fabric.Mentions(err, "duplicate"):
-			// The core system reported the same credit twice; the ledger already has it.
-			a.confirmDup.Add(1)
-		default:
-			a.confirmFail.Add(1)
-			log.Printf("bankadapter: %s could not confirm %s: %s", c.Bank, c.RRN, fabric.Describe(err))
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+				return nil
+			}
+			lastErr = fmt.Errorf("bank returned %s", resp.Status)
+			if resp.StatusCode < http.StatusInternalServerError && resp.StatusCode != http.StatusTooManyRequests {
+				return lastErr
+			}
+		} else {
+			lastErr = err
+		}
+
+		if attempt < 2 {
+			timer := time.NewTimer(time.Duration(attempt+1) * 200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return fmt.Errorf("payout failed after 3 attempts: %w", lastErr)
+}
+
+func (a *adapter) enqueueCredit(ctx context.Context, c credit) {
+	key := c.Bank + "\x00" + c.RRN
+	a.creditMu.Lock()
+	if a.creditInFlight[key] || a.creditDone[key] {
+		a.creditMu.Unlock()
+		return
+	}
+	a.creditInFlight[key] = true
+	a.creditMu.Unlock()
+	select {
+	case a.credits <- c:
+	case <-ctx.Done():
+		a.creditMu.Lock()
+		delete(a.creditInFlight, key)
+		a.creditMu.Unlock()
+	}
+}
+
+func (a *adapter) finishCredit(c credit, done bool) {
+	a.creditMu.Lock()
+	key := c.Bank + "\x00" + c.RRN
+	delete(a.creditInFlight, key)
+	if done {
+		a.creditDone[key] = true
+	}
+	a.creditMu.Unlock()
+}
+
+func (a *adapter) returnCredit(ctx context.Context, c credit) error {
+	body, err := json.Marshal(map[string]any{"rrn": c.RRN, "amount": c.Amount})
+	if err != nil {
+		return fmt.Errorf("encode return for %s: %w", c.RRN, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		a.banks+"/bank/"+c.Bank+"/return", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create return request for %s: %w", c.RRN, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("bank returned %s while returning credit %s", resp.Status, c.RRN)
+	}
+	return nil
+}
+
+// confirmWorker does not discard an applied bank credit. It keeps retrying
+// until the ledger confirms it, or returns it when the ledger already reversed
+// the payment. The bank's credit journal is replayed after an adapter restart.
+func (a *adapter) confirmWorker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case c := <-a.credits:
+			contract := a.contracts[c.Bank]
+			delay := 500 * time.Millisecond
+			for attempt := 1; ctx.Err() == nil; attempt++ {
+				_, _, err := fabric.SubmitRetry(contract, 5, "ConfirmCredit", c.RRN)
+				switch {
+				case err == nil:
+					a.confirmed.Add(1)
+					a.finishCredit(c, true)
+					attempt = 0
+				case fabric.Mentions(err, "duplicate"):
+					a.confirmDup.Add(1)
+					a.finishCredit(c, true)
+					attempt = 0
+				case fabric.Mentions(err, "auto-reversed"):
+					if returnErr := a.returnCredit(ctx, c); returnErr == nil {
+						a.finishCredit(c, true)
+						attempt = 0
+					} else {
+						a.confirmFail.Add(1)
+						log.Printf("bankadapter: %s credit %s must be returned but return failed: %v", c.Bank, c.RRN, returnErr)
+					}
+				default:
+					a.confirmFail.Add(1)
+					if attempt == 1 || attempt%20 == 0 {
+						log.Printf("bankadapter: %s could not confirm %s after %d attempts: %s", c.Bank, c.RRN, attempt, fabric.Describe(err))
+					}
+				}
+				if attempt == 0 || ctx.Err() != nil {
+					break
+				}
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+				case <-timer.C:
+				}
+				if delay < 30*time.Second {
+					delay *= 2
+					if delay > 30*time.Second {
+						delay = 30 * time.Second
+					}
+				}
+			}
+		}
+	}
+}
+
+func (a *adapter) reconcileCredits(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.banks+"/admin/credits", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("bank simulator returned %s for credit journal", resp.Status)
+	}
+	var credits []creditJournalEntry
+	if err := json.NewDecoder(resp.Body).Decode(&credits); err != nil {
+		return fmt.Errorf("decode bank credit journal: %w", err)
+	}
+	for _, row := range credits {
+		if row.Returned || a.contracts[row.Bank] == nil || row.RRN == "" || row.Amount <= 0 {
+			continue
+		}
+		a.enqueueCredit(ctx, credit{Bank: row.Bank, RRN: row.RRN, Amount: row.Amount, at: time.Now()})
+	}
+	return nil
+}
+
+func (a *adapter) verifyCredit(ctx context.Context, c credit) (bool, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		a.banks+"/bank/"+c.Bank+"/payment/"+c.RRN, nil)
+	if err != nil {
+		return false, false, err
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return false, false, fmt.Errorf("bank simulator returned %s for credit lookup", resp.Status)
+	}
+	var payment bankPaymentState
+	if err := json.NewDecoder(resp.Body).Decode(&payment); err != nil {
+		return false, false, fmt.Errorf("decode bank payment %s: %w", c.RRN, err)
+	}
+	if payment.Amount != 0 && payment.Amount != c.Amount {
+		return false, false, fmt.Errorf("credit amount for %s does not match the bank record", c.RRN)
+	}
+	return payment.Credited && !payment.SupplierCredited, payment.Returned, nil
+}
+
+func (a *adapter) processPayout(ctx context.Context, rrn string, amount int64) {
+	for ctx.Err() == nil {
+		raw, err := a.contracts["SPONSORBANK"].EvaluateTransaction("GetPayout", rrn)
+		if err == nil {
+			var current struct {
+				Reimbursed bool `json:"reimbursed"`
+			}
+			if err = json.Unmarshal(raw, &current); err == nil {
+				if current.Reimbursed {
+					return
+				}
+				err = a.payMerchant(ctx, rrn, amount)
+				if err == nil {
+					done := time.Now()
+					a.paidOut.Add(1)
+					a.mu.Lock()
+					if t, ok := a.creditAt[rrn]; ok {
+						a.toPayMs = append(a.toPayMs, float64(done.Sub(t).Microseconds())/1000)
+						delete(a.creditAt, rrn)
+					}
+					a.unsettled = append(a.unsettled, rrn)
+					a.mu.Unlock()
+					return
+				}
+			}
+		}
+
+		a.payoutFail.Add(1)
+		log.Printf("bankadapter: float payout for %s will be retried: %v", rrn, err)
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
 		}
 	}
 }
@@ -92,7 +337,7 @@ func (a *adapter) confirmWorker() {
 // payouts follows committed merchant payouts and moves the money: the sponsor
 // bank credits the merchant from the float account it holds.
 func (a *adapter) payouts(ctx context.Context, channel string) error {
-	events, closeFn, err := fabric.Events(ctx, "sponsorbank", channel, chaincode, false)
+	events, closeFn, err := fabric.Events(ctx, "sponsorbank", channel, chaincode, true)
 	if err != nil {
 		return err
 	}
@@ -107,27 +352,11 @@ func (a *adapter) payouts(ctx context.Context, channel string) error {
 				MerchantID     string `json:"merchantId"`
 				MerchantAmount int64  `json:"merchantAmount"`
 			}
-			if json.Unmarshal(ev.Payload, &p) != nil {
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				log.Printf("bankadapter: invalid payout event in block %d: %v", ev.BlockNumber, err)
 				continue
 			}
-			go func() {
-				body, _ := json.Marshal(map[string]any{"rrn": p.RRN, "amount": p.MerchantAmount})
-				resp, err := http.Post(a.banks+"/bank/SPONSORBANK/payout", "application/json", bytes.NewReader(body))
-				if err != nil {
-					log.Printf("bankadapter: float payout for %s failed: %v", p.RRN, err)
-					return
-				}
-				resp.Body.Close()
-				done := time.Now()
-				a.paidOut.Add(1)
-				a.mu.Lock()
-				if t, ok := a.creditAt[p.RRN]; ok {
-					a.toPayMs = append(a.toPayMs, float64(done.Sub(t).Microseconds())/1000)
-					delete(a.creditAt, p.RRN)
-				}
-				a.unsettled = append(a.unsettled, p.RRN)
-				a.mu.Unlock()
-			}()
+			go a.processPayout(ctx, p.RRN, p.MerchantAmount)
 		}
 	}()
 	return nil
@@ -169,7 +398,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	a := &adapter{banks: *banks, contracts: map[string]*client.Contract{}, credits: make(chan credit, 200000), creditAt: map[string]time.Time{}}
+	a := &adapter{banks: *banks, contracts: map[string]*client.Contract{}, credits: make(chan credit, 200000),
+		creditInFlight: map[string]bool{}, creditDone: map[string]bool{}, creditAt: map[string]time.Time{}}
 	for bank, org := range bankOrg {
 		cl, err := fabric.Connect(org, "User1", *channel)
 		if err != nil {
@@ -179,18 +409,47 @@ func main() {
 		a.contracts[bank] = cl.Contract(chaincode)
 	}
 	for i := 0; i < *workers; i++ {
-		go a.confirmWorker()
+		go a.confirmWorker(ctx)
 	}
 	if err := a.payouts(ctx, *channel); err != nil {
 		log.Fatalf("bankadapter: %v", err)
 	}
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := a.reconcileCredits(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("bankadapter: credit journal reconciliation failed: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 
 	mux := http.NewServeMux()
 	// The bank's core system reports a credit it has applied.
 	mux.HandleFunc("POST /credited", func(w http.ResponseWriter, r *http.Request) {
 		var c credit
-		if err := json.NewDecoder(r.Body).Decode(&c); err != nil || c.RRN == "" || a.contracts[c.Bank] == nil {
+		if err := json.NewDecoder(r.Body).Decode(&c); err != nil || !validCreditRRN(c.RRN) || a.contracts[c.Bank] == nil || c.Amount <= 0 {
 			http.Error(w, "bank and rrn required", http.StatusBadRequest)
+			return
+		}
+		checkCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		credited, returned, err := a.verifyCredit(checkCtx, c)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if !credited {
+			http.Error(w, "bank has not applied this credit", http.StatusConflict)
+			return
+		}
+		if returned {
+			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 		c.at = time.Now()
@@ -199,7 +458,7 @@ func main() {
 			a.creditAt[c.RRN] = c.at
 			a.mu.Unlock()
 		}
-		a.credits <- c
+		a.enqueueCredit(r.Context(), c)
 		w.WriteHeader(http.StatusAccepted)
 	})
 	// The sponsor bank records money the aggregator has placed in the float.
@@ -258,6 +517,7 @@ func main() {
 			"repeatCreditsIgnored": a.confirmDup.Load(),
 			"waitingToConfirm":     len(a.credits),
 			"merchantsPaid":        a.paidOut.Load(),
+			"payoutFailures":       a.payoutFail.Load(),
 			"escrowAwaitingPayout": awaiting,
 			"paidAwaitingCycle":    unsettled,
 			// From the escrow credit landing at the sponsor bank to the merchant being paid.

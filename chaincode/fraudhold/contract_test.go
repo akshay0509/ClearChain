@@ -362,6 +362,11 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 	w.wantErr(err, "duplicate: order ORD-1")
 	_, err = order(InvestigatorMSP, bankB, "ORD-2", 1, "CRT-2026-78")
 	w.wantErr(err, "no active hold")
+	if c := w.complaint("CMP-1"); c.PendingRecovery != 3_000_000 {
+		t.Fatalf("the unconfirmed repayment must reserve its claim amount, got %+v", c)
+	}
+	w.wantErr(w.hold(InvestigatorMSP, bankA, "HOLD-PENDING", "CMP-1", "RRN-ONWARD", 4_000_000,
+		"BNSS-106", "NCRP-2026-0001"), "has Rs 30000.00 left to recover")
 
 	// Both holds on the one transfer were closed, and nothing of it is left to hold.
 	var tr *Transfer
@@ -388,6 +393,9 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 	w.must(err)
 	if o.Status != OrderPending {
 		t.Fatalf("order should wait for the second victim's bank, got %s", o.Status)
+	}
+	if c := w.complaint("CMP-1"); c.PendingRecovery != 0 || c.Recovered != 3_000_000 {
+		t.Fatalf("confirmation must move the amount from pending to recovered: %+v", c)
 	}
 	_, err = confirm(bankA, "CMP-1")
 	w.wantErr(err, "duplicate: repayment")

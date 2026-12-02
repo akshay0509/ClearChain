@@ -538,15 +538,15 @@ td:first-child { white-space: nowrap; }
   </div></div>
 
   <div class="step"><div class="body">
-    <h5>One release pays every tier</h5>
+    <h5>One release instruction splits the payment across tiers</h5>
     <p><span class="who">Buyer</span> Anchor Motors releases its ₹10 lakh payment.</p>
     <div class="chain"><code class="fn cc">SupplyChainContract.ReleasePayment</code><span class="arr">→</span><code class="fn cc">SupplyChainContract.GetRelease</code> (read back)</div>
     <div class="checks"><span class="label">Inside ReleasePayment</span><ul>
       <li>Only the chain's buyer, and only once.</li>
       <li>For each ACTIVE obligation, it adds the amount to what the creditor <b>received</b>, and to what the debtor <b>passed down</b>.</li>
       <li>Each party's credit is received minus passed down: Tier-1 ₹10L − ₹6L = ₹4L, Tier-2 ₹6L − ₹2.5L = ₹3.5L, Tier-3 ₹2.5L. It checks the credits add up to the buyer's payment.</li>
-      <li>It marks every active obligation PAID (with on-time or days late), marks any never-approved obligation EXCLUDED, stores the split privately, and emits <code>ChainReleased</code> naming who was paid but not how much.</li></ul></div>
-    <p>The driver then reads the split, checks it was written by that one transaction, and, after receiving the <code>ChainReleased</code> event, credits each supplier's bank in the simulator.</p>
+      <li>It marks active obligations RELEASING, marks any never-approved obligation EXCLUDED, stores the split privately, and emits <code>ReleaseStarted</code> without amounts. No obligation is PAID yet.</li></ul></div>
+    <p>The driver reads the split, records one matching debit at the buyer's bank, and credits each supplier bank in the simulator without exceeding that debit. Each credited party then confirms under its registered identity. Only after every nonzero transfer is confirmed does the contract mark obligations PAID and emit <code>ChainReleased</code>.</p>
   </div></div>
 </div>
 
@@ -747,16 +747,17 @@ td:first-child { white-space: nowrap; }
 <tr><td><code>TestMerchantRules</code></td><td>Only the Aggregator onboards; fee limits; escrow must be at the Sponsor Bank; raw account numbers and duplicates refused.</td></tr>
 </tbody></table></div>
 
-<h3>Supply chain: <span class="file">chaincode/supplychain/contract_test.go</span> (13)</h3>
+<h3>Supply chain: <span class="file">chaincode/supplychain/contract_test.go</span> (14)</h3>
 <div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
 <tr><td><code>TestStatutoryDue</code></td><td>15 days with no agreement, the agreed period capped at 45, medium enterprises not covered.</td></tr>
 <tr><td><code>TestDeadlineFlag</code></td><td>OK, DUE_SOON, OVERDUE and NOT_COVERED at the right moments, including the exact day of the deadline.</td></tr>
 <tr><td><code>TestPartyRegistration</code></td><td>Buyers act through the Buyer org; Udyam format, size class and account hash are checked; one identity, one party.</td></tr>
 <tr><td><code>TestOnlyTheDebtorCanCommitItsOwnMoney</code></td><td>Suppliers can't open chains; unregistered identities are refused; a tier needs an approved place before passing money down; the buyer can't register for a supplier.</td></tr>
+<tr><td><code>TestDownstreamAmountsCannotOverflowTheParentObligation</code></td><td>Downstream amounts cannot overflow or exceed the amount owed to the supplier.</td></tr>
 <tr><td><code>TestApprovalComesFromTheTierAbove</code></td><td>Only the tier above approves, once; the buyer's own obligation needs no approval.</td></tr>
 <tr><td><code>TestCannotPassDownMoreThanOwed</code></td><td>Passing down more than is owed is refused, also across two suppliers; a party holds one place in a chain.</td></tr>
-<tr><td><code>TestChainSupportsMoreThanThreeSupplierTiers</code></td><td>A chain five suppliers deep registers, approves and releases, crediting all five in one transaction.</td></tr>
-<tr><td><code>TestReleasePaysEveryApprovedTierInOneTransaction</code></td><td>Only the buyer releases; the credits are ₹4L, ₹3.5L and ₹2.5L and add up; all obligations are paid by that one transaction; the event carries no amounts; no second release.</td></tr>
+<tr><td><code>TestChainSupportsMoreThanThreeSupplierTiers</code></td><td>A chain five suppliers deep registers and approves; zero-net transfers need no bank confirmation, while nonzero tiers confirm before completion.</td></tr>
+<tr><td><code>TestReleaseWaitsForEveryApprovedTierBankConfirmation</code></td><td>The split totals ₹10L; obligations remain unpaid until every nonzero credit is confirmed by its registered party identity; no second release.</td></tr>
 <tr><td><code>TestUnapprovedObligationIsLeftOut</code></td><td>An obligation nobody approved is excluded, and its money stays with the debtor.</td></tr>
 <tr><td><code>TestWithdraw</code></td><td>Only the debtor withdraws, only before approval, and the place becomes free again.</td></tr>
 <tr><td><code>TestLatePaymentIsRecorded</code></td><td>Paying after the statutory date records how many days late.</td></tr>

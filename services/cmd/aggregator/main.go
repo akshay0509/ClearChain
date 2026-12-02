@@ -42,7 +42,9 @@ func main() {
 	defer cl.Close()
 	contract := cl.Contract(chaincode)
 
-	events, closeEvents, err := fabric.Events(ctx, "aggregator", *channel, chaincode, false)
+	// Replay confirmed payments after a restart; the chaincode rejects payouts
+	// that were already committed, so replay only retries unfinished work.
+	events, closeEvents, err := fabric.Events(ctx, "aggregator", *channel, chaincode, true)
 	if err != nil {
 		log.Fatalf("aggregator: %v", err)
 	}

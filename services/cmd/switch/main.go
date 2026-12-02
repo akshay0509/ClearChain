@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -98,8 +99,9 @@ type paySwitch struct {
 	http     *http.Client
 	contract func(fn string, args ...string) error
 
-	probeSeq sync.Map // bank -> *atomic.Uint64
-	seen     sync.Map // RRNs this switch has already accepted
+	probeSeq      sync.Map // bank -> *atomic.Uint64
+	seen          sync.Map // RRNs this switch has already accepted
+	merchantCheck func(merchantID, payeeBank string) error
 
 	// Settlement records are written to the ledger off the payment path. If the
 	// ledger is slow they wait here; payments are not held up.
@@ -145,6 +147,25 @@ func (s *paySwitch) admit(bank string) (ok bool, reason string, e flagcache.Entr
 
 func (s *paySwitch) pay(ctx context.Context, req payRequest) payResult {
 	start := time.Now()
+	if !validRRN(req.RRN) || !validBank(req.PayerBank) || !validBank(req.PayeeBank) ||
+		req.PayerBank == req.PayeeBank || req.Amount <= 0 ||
+		(req.MerchantID != "" && !validID(req.MerchantID, 2)) {
+		res := payResult{RRN: req.RRN, PayeeBank: req.PayeeBank, Outcome: outDeclined,
+			Reason: "INVALID_PAYMENT_REQUEST", At: start.Format(time.RFC3339Nano)}
+		return s.finish(res, start, 0)
+	}
+	if req.MerchantID != "" {
+		if s.merchantCheck == nil {
+			res := payResult{RRN: req.RRN, PayeeBank: req.PayeeBank, Outcome: outDeclined,
+				Reason: "MERCHANT_CANNOT_BE_VERIFIED", At: start.Format(time.RFC3339Nano)}
+			return s.finish(res, start, 0)
+		}
+		if err := s.merchantCheck(req.MerchantID, req.PayeeBank); err != nil {
+			res := payResult{RRN: req.RRN, PayeeBank: req.PayeeBank, Outcome: outDeclined,
+				Reason: "MERCHANT_NOT_SETTLEABLE: " + err.Error(), At: start.Format(time.RFC3339Nano)}
+			return s.finish(res, start, 0)
+		}
+	}
 	if _, dup := s.seen.LoadOrStore(req.RRN, struct{}{}); dup {
 		res := payResult{RRN: req.RRN, PayeeBank: req.PayeeBank, Outcome: outDup, Reason: "RRN_ALREADY_PROCESSED", At: start.Format(time.RFC3339Nano)}
 		return s.finish(res, start, time.Since(start))
@@ -190,13 +211,16 @@ func (s *paySwitch) pay(ctx context.Context, req payRequest) payResult {
 	}
 
 	// Money moves only from here on.
-	if good, _ := s.call(ctx, req.PayerBank, "debit", req); !good {
+	if good, _, duplicate := s.call(ctx, req.PayerBank, "debit", req); duplicate {
+		res.Outcome, res.Reason = outDup, "RRN_ALREADY_APPLIED_BY_BANK"
+		return s.finish(res, start, decision)
+	} else if !good {
 		res.Outcome, res.Reason = outPayer, "PAYER_BANK_DID_NOT_DEBIT"
 		return s.finish(res, start, decision)
 	}
 	res.Debited = true
 	debitedAt := time.Now().Unix()
-	good, timedOut := s.call(ctx, req.PayeeBank, "credit", req)
+	good, timedOut, _ := s.call(ctx, req.PayeeBank, "credit", req)
 	switch {
 	case good:
 		res.Outcome = outSuccess
@@ -208,10 +232,32 @@ func (s *paySwitch) pay(ctx context.Context, req payRequest) payResult {
 		res.Outcome, res.Reason = outPending, "PAYEE_BANK_NO_CONFIRMATION"
 		s.enqueue(req, debitedAt)
 	default:
-		s.call(ctx, req.PayerBank, "reverse", req)
-		res.Outcome, res.Reason = outReversed, "PAYEE_BANK_REJECTED"
+		if reversed, _, _ := s.call(ctx, req.PayerBank, "reverse", req); reversed {
+			res.Outcome, res.Reason = outReversed, "PAYEE_BANK_REJECTED"
+		} else {
+			res.Outcome, res.Reason = outPending, "PAYER_REFUND_PENDING"
+			s.enqueue(req, debitedAt)
+		}
 	}
 	return s.finish(res, start, decision)
+}
+
+func validRRN(v string) bool { return validID(v, 6) }
+
+func validID(v string, minLen int) bool {
+	if len(v) < minLen || len(v) > 40 {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validBank(v string) bool {
+	return v == "BANKA" || v == "BANKB" || v == "SPONSORBANK"
 }
 
 // enqueue hands a debited payment to the settlement recorder. The debit time
@@ -244,17 +290,17 @@ func (s *paySwitch) recordWorker() {
 		case fabric.Mentions(err, "duplicate"):
 			// The ledger already holds this RRN: the chaincode refused to process it twice.
 			s.recDup.Add(1)
-		case rec.attempts < 120:
+		default:
 			// Ledger unavailable or slow: keep the record and try again shortly.
 			rec.attempts++
-			go func(rec settlementRecord) {
-				time.Sleep(time.Second)
-				s.records <- rec
-			}(rec)
+			if rec.attempts == 1 || rec.attempts%30 == 0 {
+				log.Printf("%s: settlement record for %s still pending after %d attempts: %s",
+					s.name, r.RRN, rec.attempts, fabric.Describe(err))
+			}
+			delay := time.Second * time.Duration(min(1<<min(rec.attempts-1, 5), 30))
+			time.Sleep(delay)
+			s.records <- rec
 			continue
-		default:
-			s.recFailed.Add(1)
-			log.Printf("%s: giving up recording %s: %s", s.name, r.RRN, fabric.Describe(err))
 		}
 		s.recQueued.Add(-1)
 	}
@@ -266,25 +312,48 @@ func hashRef(v string) string {
 }
 
 // call sends one request to a bank through the operator hop and measures it.
-func (s *paySwitch) call(ctx context.Context, bank, op string, req payRequest) (ok, timedOut bool) {
-	body, _ := json.Marshal(map[string]any{"rrn": req.RRN, "amount": req.Amount})
-	hreq, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.operator+"/upi/"+bank+"/"+op, bytes.NewReader(body))
+func (s *paySwitch) call(ctx context.Context, bank, op string, req payRequest) (ok, timedOut, idempotent bool) {
+	body, err := json.Marshal(map[string]any{
+		"rrn": req.RRN, "amount": req.Amount, "payerBank": req.PayerBank,
+		"payeeBank": req.PayeeBank, "merchantId": req.MerchantID,
+	})
+	if err != nil {
+		log.Printf("%s: encode %s request for %s: %v", s.name, op, req.RRN, err)
+		return false, false, false
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.operator+"/upi/"+bank+"/"+op, bytes.NewReader(body))
+	if err != nil {
+		log.Printf("%s: create %s request for %s: %v", s.name, op, req.RRN, err)
+		return false, false, false
+	}
 	hreq.Header.Set("Content-Type", "application/json")
 	start := time.Now()
 	resp, err := s.http.Do(hreq)
 	elapsed := time.Since(start)
 	if err != nil {
+		log.Printf("%s: %s %s failed: %v", s.name, op, req.RRN, err)
 		var t interface{ Timeout() bool }
 		timedOut = errors.As(err, &t) && t.Timeout()
 	} else {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		timedOut = resp.StatusCode == http.StatusGatewayTimeout
 		ok = resp.StatusCode < 300
+		if readErr != nil {
+			log.Printf("%s: read %s response for %s: %v", s.name, op, req.RRN, readErr)
+		} else {
+			var result struct {
+				Idempotent bool `json:"idempotent"`
+			}
+			if err := json.Unmarshal(raw, &result); err == nil {
+				idempotent = result.Idempotent
+			}
+		}
 	}
 	if op != "reverse" {
 		s.meter.Record(bank, elapsed, timedOut, !ok)
 	}
-	return ok, timedOut
+	return ok, timedOut, idempotent
 }
 
 func (s *paySwitch) finish(res payResult, start time.Time, decision time.Duration) payResult {
@@ -456,6 +525,37 @@ func main() {
 		}
 		defer cl.Close()
 		contract := cl.Contract(settlementChaincode)
+		registeredBanks := map[string]string{
+			"BANKA": "BankAOrgMSP", "BANKB": "BankBOrgMSP", "SPONSORBANK": "SponsorBankOrgMSP",
+		}
+		for bankID, expectedMSP := range registeredBanks {
+			raw, err := contract.EvaluateTransaction("GetBank", bankID)
+			if err != nil {
+				log.Fatalf("%s: settlement bank %s is not registered: %s", *name, bankID, fabric.Describe(err))
+			}
+			var bank struct {
+				MSPID string `json:"mspId"`
+			}
+			if err := json.Unmarshal(raw, &bank); err != nil || bank.MSPID != expectedMSP {
+				log.Fatalf("%s: settlement bank %s has invalid MSP configuration: %s", *name, bankID, string(raw))
+			}
+		}
+		s.merchantCheck = func(merchantID, payeeBank string) error {
+			raw, err := contract.EvaluateTransaction("GetMerchant", merchantID)
+			if err != nil {
+				return fmt.Errorf("merchant lookup failed: %w", err)
+			}
+			var merchant struct {
+				EscrowBank string `json:"escrowBank"`
+			}
+			if err := json.Unmarshal(raw, &merchant); err != nil {
+				return fmt.Errorf("decode merchant record: %w", err)
+			}
+			if merchant.EscrowBank != payeeBank {
+				return fmt.Errorf("merchant is settled through %s, not %s", merchant.EscrowBank, payeeBank)
+			}
+			return nil
+		}
 		s.recordFn = func(fn string, args ...string) error {
 			_, err := contract.SubmitTransaction(fn, args...)
 			return err
@@ -469,8 +569,14 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /pay", func(w http.ResponseWriter, r *http.Request) {
 		var req payRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RRN == "" || req.PayerBank == "" || req.PayeeBank == "" || req.Amount <= 0 {
-			http.Error(w, "rrn, payerBank, payeeBank and a positive amount are required", http.StatusBadRequest)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid payment request", http.StatusBadRequest)
+			return
+		}
+		if !validRRN(req.RRN) || !validBank(req.PayerBank) || !validBank(req.PayeeBank) ||
+			req.PayerBank == req.PayeeBank || req.Amount <= 0 ||
+			(req.MerchantID != "" && !validID(req.MerchantID, 2)) {
+			http.Error(w, "valid RRN, distinct supported banks, positive amount and merchant ID are required", http.StatusBadRequest)
 			return
 		}
 		// A payment in flight is not abandoned because the caller hung up.

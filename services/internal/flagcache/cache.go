@@ -14,6 +14,8 @@ import (
 
 	"clearchain/services/internal/fabric"
 	"clearchain/services/internal/health"
+
+	"github.com/hyperledger/fabric-gateway/pkg/client"
 )
 
 const (
@@ -57,6 +59,7 @@ type Cache struct {
 	mu      sync.RWMutex
 	flags   map[string]Entry
 	changed chan struct{} // closed and replaced on every update
+	fresh   bool
 }
 
 func New() *Cache {
@@ -67,6 +70,7 @@ func New() *Cache {
 func (c *Cache) Get(bank string) (Entry, bool) {
 	c.mu.RLock()
 	e, ok := c.flags[bank]
+	ok = ok && c.fresh
 	c.mu.RUnlock()
 	return e, ok
 }
@@ -108,44 +112,111 @@ func (c *Cache) put(f Flag, source string, block uint64) bool {
 	return true
 }
 
-// Start fills the cache from the ledger, then follows commit events until ctx
-// ends. The event subscription is opened before the initial read so no change
-// can fall between the two. org is the org this process acts for.
-func (c *Cache) Start(ctx context.Context, org, channel string) error {
-	// Lite peers keep no ledger, so events come from the committing peer.
+func (c *Cache) setFresh(fresh bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fresh == fresh {
+		return
+	}
+	c.fresh = fresh
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+func subscribe(ctx context.Context, org, channel string) (*fabric.Client, <-chan *client.ChaincodeEvent, error) {
 	evClient, err := fabric.ConnectCommitter(org, "User1", channel)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	events, err := evClient.Network.ChaincodeEvents(ctx, Chaincode)
 	if err != nil {
 		evClient.Close()
-		return fmt.Errorf("subscribe to flag events: %w", err)
+		return nil, nil, fmt.Errorf("subscribe to flag events: %w", err)
 	}
+	return evClient, events, nil
+}
 
+func (c *Cache) refresh(org, channel string) error {
 	reader, err := fabric.Connect(org, "User1", channel)
 	if err != nil {
-		evClient.Close()
 		return err
 	}
 	raw, err := reader.Contract(Chaincode).EvaluateTransaction("GetAllFlags")
 	reader.Close()
 	if err != nil {
-		evClient.Close()
 		return fmt.Errorf("read flags: %w", err)
 	}
 	var flags []Flag
 	if err := json.Unmarshal(raw, &flags); err != nil {
-		evClient.Close()
 		return fmt.Errorf("decode flags: %w", err)
 	}
 	for _, f := range flags {
-		c.put(f, "startup", 0)
+		c.put(f, "snapshot", 0)
 	}
+	c.setFresh(true)
+	return nil
+}
 
+// Start fills the cache from the ledger, then follows commit events until ctx
+// ends. The event subscription is opened before the initial read so no change
+// can fall between the two. org is the org this process acts for.
+func (c *Cache) Start(ctx context.Context, org, channel string) error {
+	evClient, events, err := subscribe(ctx, org, channel)
+	if err != nil {
+		return err
+	}
+	if err := c.refresh(org, channel); err != nil {
+		evClient.Close()
+		return err
+	}
 	go func() {
-		defer evClient.Close()
-		for ev := range events {
+		delay := time.Second
+		for ctx.Err() == nil {
+			err := consume(ctx, events, c)
+			evClient.Close()
+			if ctx.Err() != nil {
+				return
+			}
+			c.setFresh(false)
+			log.Printf("flagcache: event stream ended; routing fails closed until flags refresh: %v", err)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			nextClient, nextEvents, err := subscribe(ctx, org, channel)
+			if err != nil {
+				log.Printf("flagcache: reconnect failed: %v", err)
+			} else if err = c.refresh(org, channel); err != nil {
+				nextClient.Close()
+				log.Printf("flagcache: refresh after reconnect failed: %v", err)
+			} else {
+				evClient, events = nextClient, nextEvents
+				delay = time.Second
+				continue
+			}
+			if delay < 30*time.Second {
+				delay *= 2
+				if delay > 30*time.Second {
+					delay = 30 * time.Second
+				}
+			}
+		}
+	}()
+	return nil
+}
+
+func consume(ctx context.Context, events <-chan *client.ChaincodeEvent, c *Cache) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case ev, ok := <-events:
+			if !ok {
+				return fmt.Errorf("event stream closed")
+			}
 			if ev.EventName != eventName {
 				continue
 			}
@@ -158,11 +229,7 @@ func (c *Cache) Start(ctx context.Context, org, channel string) error {
 				log.Printf("flagcache: %s is now %s (seq %d, mode %s, block %d)", f.BankID, f.Status, f.Seq, f.Mode, ev.BlockNumber)
 			}
 		}
-		if ctx.Err() == nil {
-			log.Printf("flagcache: event stream ended unexpectedly; routing continues on the last known flags")
-		}
-	}()
-	return nil
+	}
 }
 
 // LoadConfig reads the chaincode's thresholds.

@@ -18,12 +18,18 @@ import (
 type fakeStub struct {
 	shim.ChaincodeStubInterface
 	state     map[string][]byte
+	laneReads int
 	now       int64
 	txID      string
 	eventName string
 }
 
-func (s *fakeStub) GetState(key string) ([]byte, error) { return s.state[key], nil }
+func (s *fakeStub) GetState(key string) ([]byte, error) {
+	if strings.HasPrefix(key, prefixLane) {
+		s.laneReads++
+	}
+	return s.state[key], nil
+}
 func (s *fakeStub) PutState(key string, v []byte) error { s.state[key] = v; return nil }
 func (s *fakeStub) DelState(key string) error           { delete(s.state, key); return nil }
 func (s *fakeStub) GetTxID() string                     { return s.txID }
@@ -138,6 +144,18 @@ func (w *world) float() int64 {
 	return f.Total
 }
 
+func (w *world) laneBalances() []int64 {
+	w.t.Helper()
+	balances := make([]int64, FloatLanes)
+	for i := range balances {
+		var lane Lane
+		_, err := getJSON(w.as(AggregatorMSP), laneKey(i), &lane)
+		w.must(err)
+		balances[i] = lane.Balance
+	}
+	return balances
+}
+
 // ---- tests ------------------------------------------------------------------
 
 func TestSplitAddsUp(t *testing.T) {
@@ -164,6 +182,17 @@ func TestDuplicateRRNRejected(t *testing.T) {
 	// Same RRN with different details is still a duplicate.
 	_, err = w.cc.RecordPayment(w.as(SwitchMSP), "RRN000001", "", "BANKA", "SPONSORBANK", 5, w.stub.now, hashA, hashB)
 	w.wantErr(err, "duplicate")
+}
+
+func TestGetBankRequiresRegistration(t *testing.T) {
+	w := setup(t)
+	bank, err := w.cc.GetBank(w.as(OperatorMSP), "BANKA")
+	w.must(err)
+	if bank.BankID != "BANKA" || bank.MSPID != bankAMSP {
+		t.Fatalf("unexpected bank record: %+v", bank)
+	}
+	_, err = w.cc.GetBank(w.as(OperatorMSP), "BANKC")
+	w.wantErr(err, "bank BANKC does not exist")
 }
 
 func TestRecordPaymentValidation(t *testing.T) {
@@ -277,8 +306,50 @@ func TestPayoutFallsThroughToAnotherLane(t *testing.T) {
 	w.must(err)
 	out, err := w.cc.PayoutMerchant(w.as(AggregatorMSP), "RRN000007")
 	w.must(err)
-	if out.Lane != (own+1)%FloatLanes {
-		t.Fatalf("expected the next lane %d, got %d", (own+1)%FloatLanes, out.Lane)
+	if len(out.LaneDebits) < 2 || out.LaneDebits[0].Lane != own || out.LaneDebits[1].Lane != (own+1)%FloatLanes {
+		t.Fatalf("payout should draw from its own lane, then the next lane; got %+v", out.LaneDebits)
+	}
+}
+
+func TestPayoutSpansAndReimbursesMultipleLanes(t *testing.T) {
+	w := setup(t)
+	before := w.laneBalances()
+	const rrn = "RRN-LARGE-0001"
+	const gross = int64(1_500_000) // Rs 15,000; net payout exceeds one lane's Rs 10,000.
+	w.record(rrn, gross)
+	_, err := w.cc.ConfirmCredit(w.as(SponsorMSP), rrn)
+	w.must(err)
+
+	w.stub.laneReads = 0
+	out, err := w.cc.PayoutMerchant(w.as(AggregatorMSP), rrn)
+	w.must(err)
+	if w.stub.laneReads != 2 {
+		t.Fatalf("payout should stop reading lanes once funded, read %d", w.stub.laneReads)
+	}
+	if len(out.LaneDebits) < 2 {
+		t.Fatalf("expected the payout to draw from multiple lanes, got %+v", out.LaneDebits)
+	}
+	var debited int64
+	afterPayout := w.laneBalances()
+	for i := range out.LaneDebits {
+		debit := out.LaneDebits[i]
+		debited += debit.Amount
+		expected := before[debit.Lane] - debit.Amount
+		if afterPayout[debit.Lane] != expected {
+			t.Fatalf("lane %d balance after payout: got %d, want %d", debit.Lane, afterPayout[debit.Lane], expected)
+		}
+	}
+	if debited != out.MerchantAmount {
+		t.Fatalf("lane debits total %d, want merchant amount %d", debited, out.MerchantAmount)
+	}
+
+	_, err = w.cc.ReimburseFloat(w.as(SponsorMSP), "CYCLE-LARGE", `["RRN-LARGE-0001"]`)
+	w.must(err)
+	afterReimbursement := w.laneBalances()
+	for i := range before {
+		if afterReimbursement[i] != before[i] {
+			t.Fatalf("lane %d after reimbursement: got %d, want original balance %d", i, afterReimbursement[i], before[i])
+		}
 	}
 }
 

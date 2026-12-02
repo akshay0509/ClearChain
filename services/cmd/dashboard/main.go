@@ -178,13 +178,17 @@ func validRecordID(v string) bool {
 	return true
 }
 
+func validRRN(v string) bool {
+	return len(v) >= 6 && validRecordID(v)
+}
+
 func validBankID(v string) bool {
 	return v == "BANKA" || v == "BANKB" || v == "SPONSORBANK"
 }
 
 func validatePaymentRequest(req paymentRequest, switchCount int) error {
-	if !validRecordID(req.RRN) {
-		return errors.New("RRN must be 2-40 uppercase letters, digits, hyphens or underscores")
+	if !validRRN(req.RRN) {
+		return errors.New("RRN must be 6-40 uppercase letters, digits, hyphens or underscores")
 	}
 	if req.Amount <= 0 {
 		return errors.New("amount must be positive (in paise)")
@@ -475,6 +479,16 @@ func isLocalRequest(r *http.Request) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func localAPI(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLocalRequest(r) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "dashboard APIs are available only from this machine"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func isLocalActionRequest(r *http.Request) bool {
@@ -1354,7 +1368,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func main() {
-	addr := flag.String("addr", ":8080", "listen address")
+	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	host := flag.String("db-host", "localhost", "host where the org databases are published")
 	switches := flag.String("switches", "http://localhost:9100,http://localhost:9110", "switch base URLs, comma-separated")
 	banks := flag.String("banks", "http://localhost:9101", "bank simulator base URL")
@@ -1381,18 +1395,19 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
-	mux.HandleFunc("GET /api/orgs", func(w http.ResponseWriter, r *http.Request) {
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("GET /api/orgs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, orgs)
 	})
-	mux.HandleFunc("GET /api/supply/identities", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/supply/identities", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, availableSupplyIdentities())
 	})
-	mux.HandleFunc("POST /api/supply/party", s.registerSupplyParty)
-	mux.HandleFunc("POST /api/supply/chain", s.createSupplyChain)
-	mux.HandleFunc("POST /api/supply/obligation", s.registerSupplyObligation)
-	mux.HandleFunc("POST /api/supply/approve", s.approveSupplyObligation)
-	mux.HandleFunc("POST /api/supply/release", s.releaseSupplyChain)
-	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("POST /api/supply/party", s.registerSupplyParty)
+	apiMux.HandleFunc("POST /api/supply/chain", s.createSupplyChain)
+	apiMux.HandleFunc("POST /api/supply/obligation", s.registerSupplyObligation)
+	apiMux.HandleFunc("POST /api/supply/approve", s.approveSupplyObligation)
+	apiMux.HandleFunc("POST /api/supply/release", s.releaseSupplyChain)
+	apiMux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		o, ok := findOrg(r.URL.Query().Get("org"))
 		if !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown org"})
@@ -1407,15 +1422,15 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, st)
 	})
-	mux.HandleFunc("GET /api/switches", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/switches", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.switchStates())
 	})
-	mux.HandleFunc("GET /api/banks", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/banks", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.bankSimulatorState())
 	})
-	mux.HandleFunc("POST /api/bank-mode", s.setBankMode)
-	mux.HandleFunc("POST /api/pay", s.submitPayment)
-	mux.HandleFunc("GET /api/payments", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("POST /api/bank-mode", s.setBankMode)
+	apiMux.HandleFunc("POST /api/pay", s.submitPayment)
+	apiMux.HandleFunc("GET /api/payments", func(w http.ResponseWriter, r *http.Request) {
 		o, ok := findOrg(r.URL.Query().Get("org"))
 		if !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown org"})
@@ -1435,7 +1450,7 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, rows)
 	})
-	mux.HandleFunc("GET /api/trace", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/trace", func(w http.ResponseWriter, r *http.Request) {
 		o, ok := findOrg(r.URL.Query().Get("org"))
 		if !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown org"})
@@ -1443,7 +1458,7 @@ func main() {
 		}
 		rrn := r.URL.Query().Get("rrn")
 		payer, payee := r.URL.Query().Get("payerBank"), r.URL.Query().Get("payeeBank")
-		if !validRecordID(rrn) || !validBankID(payer) || !validBankID(payee) {
+		if !validRRN(rrn) || !validBankID(payer) || !validBankID(payee) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid RRN, payer bank and payee bank are required"})
 			return
 		}
@@ -1456,7 +1471,7 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, trace)
 	})
-	mux.HandleFunc("GET /api/fraud-accounts", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/fraud-accounts", func(w http.ResponseWriter, r *http.Request) {
 		o, ok := findOrg(r.URL.Query().Get("org"))
 		if !ok {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown org"})
@@ -1471,10 +1486,10 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, snapshots)
 	})
-	mux.HandleFunc("GET /api/presentation", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("GET /api/presentation", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.pres.status())
 	})
-	mux.HandleFunc("POST /api/presentation/run", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("POST /api/presentation/run", func(w http.ResponseWriter, r *http.Request) {
 		if !isLocalActionRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "presentation controls are available only from this machine"})
 			return
@@ -1492,7 +1507,7 @@ func main() {
 		}
 		writeJSON(w, http.StatusAccepted, s.pres.status())
 	})
-	mux.HandleFunc("POST /api/presentation/stop", func(w http.ResponseWriter, r *http.Request) {
+	apiMux.HandleFunc("POST /api/presentation/stop", func(w http.ResponseWriter, r *http.Request) {
 		if !isLocalActionRequest(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "presentation controls are available only from this machine"})
 			return
@@ -1500,6 +1515,7 @@ func main() {
 		s.pres.stop()
 		writeJSON(w, http.StatusOK, s.pres.status())
 	})
+	mux.Handle("/api/", localAPI(apiMux))
 
 	srv := &http.Server{Addr: *addr, Handler: mux}
 	go func() {

@@ -8,7 +8,7 @@ ClearChain has four parts. All four run on a live 8-org Drunix network, each wit
 |---|---|---|
 | 1. Health-aware, fail-fast switch | Switch and NPCI jointly flag a degraded bank; payments to it are declined before any debit | Switch AND NPCI |
 | 2. Instant merchant settlement | Float payout once the escrow credit is confirmed; duplicate rejection by RRN; auto-reversal of stuck payments | Aggregator AND Sponsor Bank |
-| 3. Multi-tier supplier payouts | Each tier registers what it owes the next; the buyer's one payment credits every tier in one commit | Buyer AND Bank A AND Bank B |
+| 3. Multi-tier supplier payouts | Each tier registers what it owes the next; one ledger transaction records the split, then the bank simulator records a matching buyer debit and supplier credits | Buyer AND Bank A AND Bank B |
 | 4. Targeted fraud holds | Trace fraud money across banks; hold only the disputed amount; pro-rata recovery | Investigator AND the holding bank |
 
 ## Repository layout
@@ -294,14 +294,15 @@ Those names and three tiers are only the demo scenario. The contract has no thre
 3. Refused along the way: a supplier opening a chain, a tier registering before it has a place, the buyer registering on a supplier's behalf, passing down more than is owed, the beneficiary approving its own obligation, and approval by anyone but the tier above.
 4. Shows the Section 43B(h) view today and four days later.
 5. Shows that the Switch org cannot read amounts or invoice references.
-6. The buyer releases one payment. One transaction credits Tier-1 Rs 4 lakh, Tier-2 Rs 3.5 lakh and Tier-3 Rs 2.5 lakh; the buyer's bank sees the event and credits each supplier's bank.
-7. A second release is refused.
+6. The buyer records one release instruction. The ledger calculates Tier-1 Rs 4 lakh, Tier-2 Rs 3.5 lakh and Tier-3 Rs 2.5 lakh, and leaves obligations in `RELEASING`.
+7. The bank simulator records one buyer-bank debit, then the matching supplier-bank credits. Each credited supplier confirms using its registered identity; only after all confirmations does the ledger mark obligations `PAID`.
+8. A second release is refused.
 
 ### Results from a reference run
 
 | Demo target | Result |
 |---|---|
-| All pre-registered tiers credited in the same commit | 3 tiers credited by one transaction; the split adds up to the buyer's Rs 10 lakh |
+| Split and bank confirmations | One ledger instruction totals Rs 10 lakh; the simulator records a matching buyer debit and three supplier credits; obligations become `PAID` only after all confirmations |
 | Nobody commits another tier's money | 6 kinds of unauthorised action refused by the contract |
 | Live 43B(h) deadline view | Tier-3 flagged DUE_SOON with 2 days left; OVERDUE four days later; medium enterprise marked not covered |
 | Contract values private | Switch org's database: 0 rows mentioning an amount or invoice reference |
@@ -311,7 +312,8 @@ Those names and three tiers are only the demo scenario. The contract has no thre
 - **Suppliers are identities, not nodes.** Each supplier signs with its own certificate, issued under its bank. The contract binds each party to exactly one certificate.
 - **Consent at every tier.** Only the debtor can register what it owes, and only the tier above can approve it. Unapproved obligations are left out of the release.
 - **43B(h).** The statutory date follows MSMED Act Section 15: the agreed period, capped at 45 days, or 15 days with no written agreement; micro and small enterprises only.
-- **Current UI limitation.** The dashboard visualizes the tree, but Stage 3 creates the fixed reference scenario; it does not yet provide a general-purpose tree editor.
+- **Current UI limitation.** The dashboard can record a release split and show bank-confirmation status, but it does not execute those bank steps. Stage 3 runs the fixed reference scenario, including the simulator debit/credits and identity confirmations; a manual dashboard release remains `RELEASING` until confirmations are submitted.
+- **Simulator boundary.** Bank journals validate that supplier credits do not exceed the buyer-bank debit. They do not move customer account balances or connect to live payment rails.
 
 ## Pillar 4: targeted fraud holds
 

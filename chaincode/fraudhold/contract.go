@@ -92,8 +92,9 @@ type Complaint struct {
 	CaseRef           string   `json:"caseRef"`
 	Status            string   `json:"status"`
 	FiledAt           int64    `json:"filedAt"`
-	Held              int64    `json:"held"`      // currently held for this complaint, across banks
-	Recovered         int64    `json:"recovered"` // repaid to the victim so far
+	Held              int64    `json:"held"`            // currently held for this complaint, across banks
+	Recovered         int64    `json:"recovered"`       // repaid to the victim so far
+	PendingRecovery   int64    `json:"pendingRecovery"` // ordered for repayment but not yet confirmed
 	// OverlapsWith lists other complaints that cite one of the same payments.
 	OverlapsWith []string `json:"overlapsWith"`
 	TxID         string   `json:"txId"`
@@ -719,7 +720,7 @@ func (c *FraudHoldContract) PlaceHold(ctx contractapi.TransactionContextInterfac
 		}
 		return nil, fmt.Errorf("hold refused: only %s of the victims' money from %s is still in that account, not %s", rupees(avail), rrn, rupees(amount))
 	}
-	if outstanding := comp.AmountLost - comp.Recovered - comp.Held; amount > outstanding {
+	if outstanding := comp.AmountLost - comp.Recovered - comp.PendingRecovery - comp.Held; amount > outstanding {
 		return nil, fmt.Errorf("hold refused: complaint %s has %s left to recover; a hold cannot exceed the disputed amount", complaintID, rupees(outstanding))
 	}
 	now, err := txTime(ctx)
@@ -897,6 +898,7 @@ func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInt
 			AmountLost: comp.AmountLost, HeldHere: heldFor[comp.ComplaintID], Amount: amounts[i]})
 		sum += amounts[i]
 		comp.Held -= heldFor[comp.ComplaintID]
+		comp.PendingRecovery += amounts[i]
 		if err := putJSON(ctx, prefixComplaint+comp.ComplaintID, comp); err != nil {
 			return nil, err
 		}
@@ -980,7 +982,11 @@ func (c *FraudHoldContract) ConfirmRepayment(ctx contractapi.TransactionContextI
 			if s.Repaid {
 				return nil, fmt.Errorf("duplicate: repayment for %s under order %s is already confirmed", complaintID, orderID)
 			}
+			if comp.PendingRecovery < s.Amount {
+				return nil, fmt.Errorf("complaint %s has only %s pending recovery, less than order share %s", complaintID, rupees(comp.PendingRecovery), rupees(s.Amount))
+			}
 			s.Repaid, s.RepaidAt, found = true, now, true
+			comp.PendingRecovery -= s.Amount
 			comp.Recovered += s.Amount
 		}
 		if !s.Repaid {

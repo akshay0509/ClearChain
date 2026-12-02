@@ -66,6 +66,13 @@ warm() { # name, install orgs, tables to expect, queries...
 }
 
 want=${1:-all}
+case "$want" in
+  all|healthflag|settlement|supplychain|fraudhold) ;;
+  *)
+    echo "Usage: $0 [all|healthflag|settlement|supplychain|fraudhold]" >&2
+    exit 2
+    ;;
+esac
 rc=0
 if [ "$want" = all ] || [ "$want" = healthflag ]; then
   # Measurements are private to the switch and network operator; flags stay public.

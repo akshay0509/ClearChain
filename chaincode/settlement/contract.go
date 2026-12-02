@@ -13,9 +13,9 @@ import (
 // UPI reference number (RRN), and settles merchants from a pre-funded float as
 // soon as the sponsor bank confirms the money is in the aggregator's escrow.
 //
-// A payment that is debited but never confirmed is auto-reversed before the
-// regulatory deadline. The request comes from an off-chain watcher, but the
-// decision is made here from the payment's own on-chain timestamps.
+// The off-chain watcher requests reversals for unconfirmed payments. The
+// contract checks on-ledger timestamps and records compensation if a reversal
+// occurs after the configured deadline.
 //
 // The chaincode endorsement policy is Aggregator AND SponsorBank: the two orgs
 // that hold the escrow and the float. Who may call each function is enforced
@@ -41,9 +41,8 @@ const (
 	EventPaidOut   = "MerchantPaidOut"
 	EventReversed  = "PaymentReversed"
 
-	// FloatLanes splits the float into independent balances. A payout touches
-	// one lane, chosen from the RRN, so concurrent payouts rarely write the
-	// same key and block each other.
+	// FloatLanes partitions the float to reduce write conflicts. A payout may
+	// draw from several lanes, starting at the lane selected by its RRN.
 	FloatLanes = 32
 
 	maxBatch = 100
@@ -62,8 +61,8 @@ const (
 
 // Config holds the turnaround-time rule. Only the network operator may change it.
 type Config struct {
-	// TatSeconds is how long after the debit an unconfirmed payment may stay
-	// unresolved (RBI: T+1).
+	// TatSeconds is the maximum time an unconfirmed payment may remain unresolved.
+	// The production default is 24 hours; demos may use a shorter window.
 	TatSeconds int64 `json:"tatSeconds"`
 	// ReverseMarginSeconds is how long before that deadline auto-reversal opens.
 	ReverseMarginSeconds int64 `json:"reverseMarginSeconds"`
@@ -121,6 +120,7 @@ type Payment struct {
 type Pending struct {
 	RRN        string `json:"rrn"`
 	PayerBank  string `json:"payerBank"`
+	PayeeBank  string `json:"payeeBank"`
 	Amount     int64  `json:"amount"`
 	EarliestAt int64  `json:"earliestAt"`
 	DeadlineAt int64  `json:"deadlineAt"`
@@ -128,19 +128,26 @@ type Pending struct {
 
 // Payout is the record of one merchant settlement and its split.
 type Payout struct {
-	DocType        string `json:"docType"`
-	RRN            string `json:"rrn"`
-	MerchantID     string `json:"merchantId"`
-	Gross          int64  `json:"gross"`
-	Fee            int64  `json:"fee"`
-	Gst            int64  `json:"gst"`
-	MerchantAmount int64  `json:"merchantAmount"`
-	Lane           int    `json:"lane"`
-	ConfirmedAt    int64  `json:"confirmedAt"`
-	PaidOutAt      int64  `json:"paidOutAt"`
-	Reimbursed     bool   `json:"reimbursed"`
-	CycleID        string `json:"cycleId"`
-	TxID           string `json:"txId"`
+	DocType        string      `json:"docType"`
+	RRN            string      `json:"rrn"`
+	MerchantID     string      `json:"merchantId"`
+	Gross          int64       `json:"gross"`
+	Fee            int64       `json:"fee"`
+	Gst            int64       `json:"gst"`
+	MerchantAmount int64       `json:"merchantAmount"`
+	Lane           int         `json:"lane"` // Legacy single-lane allocation.
+	LaneDebits     []LaneDebit `json:"laneDebits,omitempty"`
+	ConfirmedAt    int64       `json:"confirmedAt"`
+	PaidOutAt      int64       `json:"paidOutAt"`
+	Reimbursed     bool        `json:"reimbursed"`
+	CycleID        string      `json:"cycleId"`
+	TxID           string      `json:"txId"`
+}
+
+// LaneDebit records one lane's contribution to a merchant payout.
+type LaneDebit struct {
+	Lane   int   `json:"lane"`
+	Amount int64 `json:"amount"`
 }
 
 // Reversal is the permanent record of an auto-reversal.
@@ -193,17 +200,17 @@ type Cycle struct {
 	FloatAfterward int64  `json:"floatAfterward"`
 }
 
-// ---- pure rules -------------------------------------------------------------
+// Pure rules
 
-// split divides a gross amount into the aggregator fee, GST on that fee, and
-// what the merchant receives. Integer paise, rounded down, so the three parts
-// always add back to the gross.
+// split uses integer paise and rounds down while keeping the three amounts equal
+// to the gross: fee, GST on the fee, and merchant amount.
 func split(gross, feeBps, gstBps int64) (fee, gst, merchant int64) {
 	fee = gross * feeBps / 10000
 	gst = fee * gstBps / 10000
 	return fee, gst, gross - fee - gst
 }
 
+// laneFor selects a deterministic starting lane so RRNs distribute across the float.
 func laneFor(rrn string) int {
 	h := fnv.New32a()
 	h.Write([]byte(rrn))
@@ -236,7 +243,7 @@ func validHash(h string) bool {
 	return true
 }
 
-// ---- helpers ----------------------------------------------------------------
+// Shared helpers
 
 func callerMSP(ctx contractapi.TransactionContextInterface) (string, error) {
 	msp, err := ctx.GetClientIdentity().GetMSPID()
@@ -315,7 +322,7 @@ func loadPayment(ctx contractapi.TransactionContextInterface, rrn string) (*Paym
 	return &p, nil
 }
 
-// ---- setup ------------------------------------------------------------------
+// Network setup and registration
 
 // SetConfig changes the turnaround-time rule. Network operator only.
 func (c *SettlementContract) SetConfig(ctx contractapi.TransactionContextInterface, configJSON string) error {
@@ -358,6 +365,18 @@ func (c *SettlementContract) RegisterBank(ctx contractapi.TransactionContextInte
 		return fmt.Errorf("bank %s is already registered", bankID)
 	}
 	return putJSON(ctx, prefixBank+bankID, Bank{DocType: "bank", BankID: bankID, MSPID: mspID})
+}
+
+func (c *SettlementContract) GetBank(ctx contractapi.TransactionContextInterface, bankID string) (*Bank, error) {
+	var bank Bank
+	ok, err := getJSON(ctx, prefixBank+bankID, &bank)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("bank %s does not exist", bankID)
+	}
+	return &bank, nil
 }
 
 // RegisterMerchant onboards a merchant and its commercial terms. Aggregator only.
@@ -468,7 +487,7 @@ func (c *SettlementContract) GetFloat(ctx contractapi.TransactionContextInterfac
 	return &st, nil
 }
 
-// ---- payment lifecycle ------------------------------------------------------
+// Payment lifecycle
 
 // RecordPayment is called by the switch once the payer has been debited. The
 // RRN is the key: a second record for the same RRN is rejected, which is what
@@ -533,7 +552,7 @@ func (c *SettlementContract) RecordPayment(ctx contractapi.TransactionContextInt
 	if err := putJSON(ctx, prefixPayment+rrn, p); err != nil {
 		return nil, err
 	}
-	pend := Pending{RRN: rrn, PayerBank: payerBank, Amount: amount, EarliestAt: earliest, DeadlineAt: p.DeadlineAt}
+	pend := Pending{RRN: rrn, PayerBank: payerBank, PayeeBank: payeeBank, Amount: amount, EarliestAt: earliest, DeadlineAt: p.DeadlineAt}
 	if err := putJSON(ctx, prefixPending+rrn, pend); err != nil {
 		return nil, err
 	}
@@ -588,9 +607,9 @@ func (c *SettlementContract) ConfirmCredit(ctx contractapi.TransactionContextInt
 	return p, nil
 }
 
-// PayoutMerchant pays a merchant from the float. In one transaction it checks
-// that the escrow credit is confirmed, checks the float, deducts the merchant's
-// share and records the payout and its split. Aggregator only.
+// PayoutMerchant pays a merchant from the float. It requires confirmed escrow,
+// allocates the payout across available lanes, and records the split atomically.
+// Only the aggregator may request a payout.
 func (c *SettlementContract) PayoutMerchant(ctx contractapi.TransactionContextInterface, rrn string) (*Payout, error) {
 	if _, err := requireMSP(ctx, "request merchant payouts", AggregatorMSP); err != nil {
 		return nil, err
@@ -619,28 +638,41 @@ func (c *SettlementContract) PayoutMerchant(ctx contractapi.TransactionContextIn
 	}
 	fee, gst, net := split(p.Amount, m.FeeBps, m.GstBps)
 
-	// Use the payment's own lane; fall through to the next ones only if it is short.
+	// Start at the RRN's lane, then scan the remaining lanes in deterministic order.
 	start := laneFor(rrn)
-	chosen := -1
-	var lane Lane
+	remaining := net
+	totalAvailable := int64(0)
+	laneUpdates := make([]Lane, 0, FloatLanes)
+	laneDebits := make([]LaneDebit, 0, FloatLanes)
 	for i := 0; i < FloatLanes; i++ {
+		if remaining == 0 {
+			break
+		}
 		n := (start + i) % FloatLanes
 		var l Lane
 		if _, err := getJSON(ctx, laneKey(n), &l); err != nil {
 			return nil, err
 		}
-		if l.Balance >= net {
-			chosen, lane = n, l
-			break
+		totalAvailable += l.Balance
+		if l.Balance <= 0 {
+			continue
 		}
+		debit := l.Balance
+		if debit > remaining {
+			debit = remaining
+		}
+		l.Balance -= debit
+		remaining -= debit
+		laneUpdates = append(laneUpdates, l)
+		laneDebits = append(laneDebits, LaneDebit{Lane: n, Amount: debit})
 	}
-	if chosen < 0 {
-		return nil, fmt.Errorf("float exhausted: no lane holds %d paise for payment %s", net, rrn)
+	if remaining > 0 {
+		return nil, fmt.Errorf("float exhausted: payment %s needs %d paise but only %d paise is available across %d lanes", rrn, net, totalAvailable, FloatLanes)
 	}
-	lane.DocType, lane.Lane = "lane", chosen
-	lane.Balance -= net
-	if err := putJSON(ctx, laneKey(chosen), lane); err != nil {
-		return nil, err
+	for _, lane := range laneUpdates {
+		if err := putJSON(ctx, laneKey(lane.Lane), lane); err != nil {
+			return nil, err
+		}
 	}
 
 	now, err := txTime(ctx)
@@ -648,7 +680,8 @@ func (c *SettlementContract) PayoutMerchant(ctx contractapi.TransactionContextIn
 		return nil, err
 	}
 	out := Payout{DocType: "payout", RRN: rrn, MerchantID: p.MerchantID, Gross: p.Amount, Fee: fee, Gst: gst,
-		MerchantAmount: net, Lane: chosen, ConfirmedAt: p.ConfirmedAt, PaidOutAt: now, TxID: ctx.GetStub().GetTxID()}
+		MerchantAmount: net, Lane: laneDebits[0].Lane, LaneDebits: laneDebits,
+		ConfirmedAt: p.ConfirmedAt, PaidOutAt: now, TxID: ctx.GetStub().GetTxID()}
 	if err := putJSON(ctx, prefixPayout+rrn, out); err != nil {
 		return nil, err
 	}
@@ -662,9 +695,9 @@ func (c *SettlementContract) PayoutMerchant(ctx contractapi.TransactionContextIn
 	return &out, nil
 }
 
-// ReimburseFloat is called by the sponsor bank when the aggregator's normal
-// settlement cycle releases escrow funds. Each listed payout's advance goes
-// back to the lane it came from; the fee and GST stay with the aggregator.
+// ReimburseFloat returns each payout's float allocation when the sponsor bank
+// releases escrow in the normal settlement cycle. The fee and GST stay with
+// the aggregator.
 func (c *SettlementContract) ReimburseFloat(ctx contractapi.TransactionContextInterface, cycleID string, rrnsJSON string) (*Cycle, error) {
 	if _, err := requireMSP(ctx, "reimburse the float", SponsorMSP); err != nil {
 		return nil, err
@@ -708,15 +741,30 @@ func (c *SettlementContract) ReimburseFloat(ctx contractapi.TransactionContextIn
 		if out.Reimbursed {
 			return nil, fmt.Errorf("duplicate: payout %s was already reimbursed in cycle %s", rrn, out.CycleID)
 		}
-		l := lanes[out.Lane]
-		if l == nil {
-			l = &Lane{DocType: "lane", Lane: out.Lane}
-			if _, err := getJSON(ctx, laneKey(out.Lane), l); err != nil {
-				return nil, err
-			}
-			lanes[out.Lane] = l
+		debits := out.LaneDebits
+		if len(debits) == 0 {
+			// Older payout records stored the full advance in one lane.
+			debits = []LaneDebit{{Lane: out.Lane, Amount: out.MerchantAmount}}
 		}
-		l.Balance += out.MerchantAmount
+		var returned int64
+		for _, debit := range debits {
+			if debit.Lane < 0 || debit.Lane >= FloatLanes || debit.Amount <= 0 {
+				return nil, fmt.Errorf("payout %s has an invalid float lane allocation", rrn)
+			}
+			l := lanes[debit.Lane]
+			if l == nil {
+				l = &Lane{DocType: "lane", Lane: debit.Lane}
+				if _, err := getJSON(ctx, laneKey(debit.Lane), l); err != nil {
+					return nil, err
+				}
+				lanes[debit.Lane] = l
+			}
+			l.Balance += debit.Amount
+			returned += debit.Amount
+		}
+		if returned != out.MerchantAmount {
+			return nil, fmt.Errorf("payout %s lane allocations total %d paise, expected %d", rrn, returned, out.MerchantAmount)
+		}
 		out.Reimbursed, out.CycleID = true, cycleID
 		if err := putJSON(ctx, prefixPayout+rrn, out); err != nil {
 			return nil, err
@@ -735,7 +783,8 @@ func (c *SettlementContract) ReimburseFloat(ctx contractapi.TransactionContextIn
 		cycle.TotalGst += out.Gst
 		cycle.TotalReturned += out.MerchantAmount
 	}
-	for i := 0; i < FloatLanes; i++ { // fixed order keeps the write set identical on every peer
+	// Write in lane order so endorsers produce the same write set.
+	for i := 0; i < FloatLanes; i++ {
 		if l := lanes[i]; l != nil {
 			if err := putJSON(ctx, laneKey(i), l); err != nil {
 				return nil, err
@@ -748,10 +797,9 @@ func (c *SettlementContract) ReimburseFloat(ctx contractapi.TransactionContextIn
 	return &cycle, nil
 }
 
-// RequestReversal is submitted by the off-chain watcher when an unconfirmed
-// payment nears its deadline. The watcher only asks: this function decides,
-// from the payment's own on-chain timestamps, whether the reversal window has
-// opened, and writes a permanent record if it reverses.
+// RequestReversal is triggered by the off-chain watcher near a payment deadline.
+// The contract checks the recorded timestamps and commits the reversal if the
+// configured reversal window has opened.
 func (c *SettlementContract) RequestReversal(ctx contractapi.TransactionContextInterface, rrn string) (*Reversal, error) {
 	msp, err := requireMSP(ctx, "request a reversal", OperatorMSP, SwitchMSP)
 	if err != nil {
@@ -808,7 +856,7 @@ func (c *SettlementContract) RequestReversal(ctx contractapi.TransactionContextI
 	return &rev, nil
 }
 
-// ---- queries ----------------------------------------------------------------
+// Queries
 
 func (c *SettlementContract) GetPayment(ctx contractapi.TransactionContextInterface, rrn string) (*Payment, error) {
 	return loadPayment(ctx, rrn)
@@ -854,7 +902,8 @@ func (c *SettlementContract) GetCycle(ctx contractapi.TransactionContextInterfac
 // up to 500. The watcher uses it to rebuild its view after a restart.
 func (c *SettlementContract) GetPendingPayments(ctx contractapi.TransactionContextInterface) ([]*Pending, error) {
 	out := []*Pending{}
-	// Every prefix ends in ':', so the range ends just before the same prefix ending in ';'.
+	// ';' is the next character after ':', making it the exclusive upper bound
+	// for keys with the "pending:" prefix.
 	end := prefixPending[:len(prefixPending)-1] + ";"
 	it, err := ctx.GetStub().GetStateByRange(prefixPending, end)
 	if err != nil {

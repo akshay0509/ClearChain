@@ -25,6 +25,7 @@ func TestValidatePaymentRequest(t *testing.T) {
 		edit func(*paymentRequest)
 	}{
 		{"lowercase RRN", func(r *paymentRequest) { r.RRN = "cc001" }},
+		{"short RRN", func(r *paymentRequest) { r.RRN = "CC001" }},
 		{"zero amount", func(r *paymentRequest) { r.Amount = 0 }},
 		{"unknown bank", func(r *paymentRequest) { r.PayeeBank = "BANKC" }},
 		{"same bank", func(r *paymentRequest) { r.PayeeBank = r.PayerBank }},
@@ -40,6 +41,21 @@ func TestValidatePaymentRequest(t *testing.T) {
 				t.Fatal("expected invalid payment to be rejected")
 			}
 		})
+	}
+}
+
+func TestLocalAPIRejectsRemoteReads(t *testing.T) {
+	called := false
+	handler := localAPI(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/api/state?org=buyer", nil)
+	req.RemoteAddr = "192.0.2.10:1234"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || called {
+		t.Fatalf("remote API request reached handler: status=%d called=%v", rec.Code, called)
 	}
 }
 
@@ -198,7 +214,7 @@ func TestSubmitPaymentProxiesToSelectedSwitch(t *testing.T) {
 			t.Errorf("decode forwarded payment: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"rrn":"CC001","outcome":"SUCCESS","debited":true}`))
+		_, _ = w.Write([]byte(`{"rrn":"CC0001","outcome":"SUCCESS","debited":true}`))
 	}))
 	defer switchServer.Close()
 
@@ -207,7 +223,7 @@ func TestSubmitPaymentProxiesToSelectedSwitch(t *testing.T) {
 		actions:  &http.Client{Timeout: time.Second},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/pay", strings.NewReader(
-		`{"rrn":"CC001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":1}`,
+		`{"rrn":"CC0001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":1}`,
 	))
 	req.RemoteAddr = "127.0.0.1:3456"
 	req.Header.Set("Content-Type", "application/json")
@@ -217,7 +233,7 @@ func TestSubmitPaymentProxiesToSelectedSwitch(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got status %d: %s", rec.Code, rec.Body.String())
 	}
-	if got["rrn"] != "CC001" || got["amount"] != float64(10000) {
+	if got["rrn"] != "CC0001" || got["amount"] != float64(10000) {
 		t.Fatalf("switch received wrong payment: %#v", got)
 	}
 	if _, ok := got["switch"]; ok {
@@ -242,7 +258,7 @@ func TestSubmitPaymentAutomaticallyUsesFirstAvailableSwitch(t *testing.T) {
 				t.Errorf("decode forwarded payment: %v", err)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"rrn":"CC001","outcome":"SUCCESS","debited":true}`))
+			_, _ = w.Write([]byte(`{"rrn":"CC0001","outcome":"SUCCESS","debited":true}`))
 		default:
 			t.Errorf("unexpected switch path %s", r.URL.Path)
 		}
@@ -255,7 +271,7 @@ func TestSubmitPaymentAutomaticallyUsesFirstAvailableSwitch(t *testing.T) {
 		actions:  &http.Client{Timeout: time.Second},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/pay", strings.NewReader(
-		`{"rrn":"CC001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":-1}`,
+		`{"rrn":"CC0001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":-1}`,
 	))
 	req.RemoteAddr = "127.0.0.1:3456"
 	req.Header.Set("Content-Type", "application/json")
@@ -265,7 +281,7 @@ func TestSubmitPaymentAutomaticallyUsesFirstAvailableSwitch(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got status %d: %s", rec.Code, rec.Body.String())
 	}
-	if got["rrn"] != "CC001" {
+	if got["rrn"] != "CC0001" {
 		t.Fatalf("automatic route did not send the payment to the live switch: %#v", got)
 	}
 	if !strings.Contains(rec.Body.String(), `"routedBy":"switch-2"`) || !strings.Contains(rec.Body.String(), `"autoSelected":true`) {
@@ -280,7 +296,7 @@ func TestSubmitPaymentAutomaticRouteDoesNotSendWhenAllSwitchesAreDown(t *testing
 		actions:  &http.Client{Timeout: time.Second},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/pay", strings.NewReader(
-		`{"rrn":"CC001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":-1}`,
+		`{"rrn":"CC0001","payerBank":"BANKA","payeeBank":"BANKB","amount":10000,"switch":-1}`,
 	))
 	req.RemoteAddr = "127.0.0.1:3456"
 	req.Header.Set("Content-Type", "application/json")

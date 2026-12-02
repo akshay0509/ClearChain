@@ -314,7 +314,7 @@ function viewOverview(st, switches, bankState, payments) {
       <div class="panel module-card"><h3>Payments</h3><p>Create a test payment, let the switch choose an available instance, and inspect bank activity and the ledger record.</p><button class="primary" data-go-tab="payments">Open payments</button></div>
       <div class="panel module-card"><h3>Health &amp; routing</h3><p>Change simulated bank behavior, observe Switch/NPCI health evidence, and see when the shared flag affects routing.</p><button class="primary" data-go-tab="health">Open health operations</button></div>
       <div class="panel module-card"><h3>Settlement</h3><p>Review payment states, confirmed merchant payouts, float usage, reversals, and reconciliation evidence.</p><button class="primary" data-go-tab="settlement">Open settlement</button></div>
-      <div class="panel module-card"><h3>Supply chain</h3><p>Register participant identities, open an obligation chain, add downstream obligations, approve, and release a single split payment.</p><button class="primary" data-go-tab="supply" data-go-org="bankb">Open supply-chain workbench</button></div>
+      <div class="panel module-card"><h3>Supply chain</h3><p>Register participants, build and approve an obligation chain, record one payment split, and view bank-confirmation status.</p><button class="primary" data-go-tab="supply" data-go-org="bankb">Open supply-chain workbench</button></div>
       <div class="panel module-card"><h3>Fraud &amp; recovery</h3><p>Inspect traced funds, targeted account liens, case visibility, and court-ordered recovery.</p><button class="primary" data-go-tab="fraud" data-go-org="bankb">Open fraud operations</button></div>
     </div>
     <h2>Recent committed payments <span class="small muted">· ${esc(st.org.label)} peer database</span></h2>
@@ -328,7 +328,7 @@ function viewPresentation(presentation) {
   const stages = [
     ["01", "Health, fail-fast & switch failover", "Starts two switches, NPCI observer and bank simulator. Generates 20 payments/second, degrades Bank B, records private measurements, commits the jointly endorsed flag, proves declines happen before debit, waits through recovery probes, then checks that the surviving switch reaches the same payee bank.", "health", "Open health and routing"],
     ["02", "Instant settlement & 100-payment burst", "See confirmed escrow trigger a float payout, 100 concurrent merchant payments, duplicate-RRN refusal, deadline reversal, float reimbursement, and file reconciliation.", "settlement", "Open Sponsor Bank settlement", "sponsorbank"],
-    ["03", "Create and settle a supplier tree", "Watch buyer, Tier-1 and Tier-2 identities create and approve obligations, then release one payment that credits all tiers in one ledger commit.", "supply", "Open Bank B supply chain", "bankb"],
+    ["03", "Create and settle a supplier tree", "Watch buyer and supplier identities create and approve obligations, record one payment split, then confirm each bank transfer before obligations are marked paid.", "supply", "Open Bank B supply chain", "bankb"],
     ["04", "Trace, freeze only disputed funds, recover", "Follow two victims' money across banks. In Bank B's perspective, see the exact lien, remaining usable funds, rejected holds, and pro-rata court recovery.", "fraud", "Open Bank B fraud recovery", "bankb"],
   ];
   const activeStage = presentation?.running ? `Running ${presentation.name}` : presentation?.error ? `Last run failed: ${presentation.error}` : "Ready";
@@ -406,7 +406,7 @@ function viewPayments(st, switches, bankState, payments, trace) {
       <div class="flow-step"><div class="step-no">03 · DEBIT</div><div class="step-title">Payer bank</div><div class="step-detail">${payer.debited ? `Debited ${rupees(payer.amount || pay?.amount)}` : liveResult?.debited ? "Debit confirmed by switch" : liveResult ? "No payer debit reported" : "Waiting for bank record"}${payer.reversed ? " · reversed" : ""}</div></div>
       <div class="flow-step"><div class="step-no">04 · CREDIT</div><div class="step-title">Payee bank</div><div class="step-detail">${payee.credited ? "Credit applied by simulator" : liveResult?.outcome === "DECLINED" ? "Not attempted: routing stopped the payment" : liveResult ? "No credit confirmation recorded" : "Waiting for bank record"}</div></div>
       <div class="flow-step"><div class="step-no">05 · LEDGER</div><div class="step-title">${pay ? esc(pay.status) : "Settlement record"}</div><div class="step-detail">${pay ? `Committed tx ${esc(pay.txId)}<br>Recorded ${clock(pay.recordedAt)} · deadline ${clock(pay.deadlineAt)}` : liveResult?.debited ? `Switch writes this asynchronously; ${recorder.waiting || 0} queued, ${recorder.recorded || 0} recorded, ${recorder.failed || 0} failed` : "No payment record committed for this request"}</div></div>
-      <div class="flow-step"><div class="step-no">06 · OUTCOME</div><div class="step-title">${payout ? "Merchant payout" : reversal ? "Reversal" : pay?.merchantId ? "Merchant settlement" : "Payment result"}</div><div class="step-detail">${payout ? `${rupees(payout.merchantAmount)} paid · fee ${rupees(payout.fee)} · GST ${rupees(payout.gst)} · tx ${esc(payout.txId)}` : reversal ? `Reversed ${rupees(reversal.amount)} · within deadline: ${reversal.withinDeadline ? "yes" : "no"}` : pay?.merchantId ? `No payout record yet. Settlement status: ${esc(pay.status)}; the bank adapter may still be processing.` : "No merchant payout: this request has no merchant ID."}</div></div>
+      <div class="flow-step"><div class="step-no">06 · OUTCOME</div><div class="step-title">${payout ? "Merchant payout" : reversal ? "Reversal" : pay?.merchantId ? "Merchant settlement" : "Payment result"}</div><div class="step-detail">${payout ? `${rupees(payout.merchantAmount)} paid · fee ${rupees(payout.fee)} · GST ${rupees(payout.gst)} · tx ${esc(payout.txId)}` : reversal ? `Reversed ${rupees(reversal.amount)} · within deadline: ${reversal.withinDeadline ? "yes" : "no"}` : pay?.merchantId ? `No merchant payout is committed. Settlement status: ${esc(pay.status)}. CONFIRMED means escrow credit only; check the aggregator payout service and do not resubmit this payment.` : "No merchant payout: this request has no merchant ID."}</div></div>
     </div>
     <div class="note" style="margin-top:12px">${pay ? `Committed ledger state is visible in ${esc(st.org.label)}'s peer database. Fabric transaction ID: <span class="mono">${esc(pay.txId)}</span>.` : "No committed settlement payment record is visible yet; a decline before debit is not written to the settlement ledger."} The dashboard does not capture per-peer endorsement proposal responses; configured endorsement policies are enforced by Fabric before commit.</div>
     ${!trace ? `<div class="small muted">Loading bank and ledger evidence…</div>` : ""}
@@ -683,7 +683,7 @@ function viewSupply(st, identities = []) {
       <label class="field">Display name<input name="name" maxlength="100" required></label>
       <div class="actions">
         <label class="field">Party role<select name="role"><option value="BUYER">Buyer</option><option value="SUPPLIER">Supplier</option></select></label>
-        <label class="field">Bank<select name="bankId"><option>BANKA</option><option>BANKB</option><option>SPONSORBANK</option></select></label>
+        <label class="field">Bank<select name="bankId"><option>BANKA</option><option>BANKB</option><option>SPONSORBANK</option></select><span class="small muted">For suppliers, select the bank matching the signing identity: Bank A → BANKA; Bank B → BANKB.</span></label>
       </div>
       <div class="actions" data-supplier-fields>
         <label class="field">Udyam ID<input name="udyam" maxlength="24" pattern="UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}" placeholder="UDYAM-MH-12-0000001"></label>
@@ -723,7 +723,7 @@ function viewSupply(st, identities = []) {
       <button class="primary" type="submit" ${noLocalIdentity || pendingObligations.length === 0 ? "disabled" : ""}>Approve on ledger</button>
     </form>${resultLine("approve")}
   </div>`;
-  const releaseForm = `<div class="work-card"><h3>5 · Release the buyer payment</h3><p class="help">One ledger transaction calculates every approved tier's net share. Unapproved obligations are excluded by the contract.</p>
+  const releaseForm = `<div class="work-card"><h3>5 · Record the buyer payment split</h3><p class="help">This form records the split only. The Stage 3 demo performs the simulated buyer debit, supplier credits and identity confirmations. Without those bank steps, the chain stays RELEASING and obligations are not PAID.</p>
     <form id="supply-release-form">
       <label class="field">Buyer signing identity<select name="identity" required>${identityOptions(identities, "buyer-user1")}</select></label>
       <label class="field">Open chain<select name="chainId" required><option value="">Choose open chain</option>${openChains.map((c) => `<option value="${esc(c.chainId)}">${esc(c.chainId)} · buyer ${esc(c.buyerId)}</option>`).join("")}</select></label>
@@ -758,15 +758,15 @@ function viewSupply(st, identities = []) {
     };
     const tree = renderTree(c.buyerId, 0, new Set());
     const rel = releases[c.chainId];
-    const credits = rel ? rel.credits.map((x) => `<tr><td>Tier-${x.level}</td><td>${esc(x.name)}</td><td>${esc(x.bankId)}</td><td class="num">${rupees(x.received)}</td><td class="num">${rupees(x.passedDown)}</td><td class="num"><b>${rupees(x.net)}</b></td></tr>`) : [];
+    const credits = rel ? rel.credits.map((x) => `<tr><td>Tier-${x.level}</td><td>${esc(x.name)}</td><td>${esc(x.bankId)}</td><td class="num">${rupees(x.received)}</td><td class="num">${rupees(x.passedDown)}</td><td class="num"><b>${rupees(x.net)}</b></td><td>${x.confirmed ? "Confirmed" : "Awaiting bank confirmation"}</td></tr>`) : [];
     return `<div class="panel">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
         <div><b class="mono">${esc(c.chainId)}</b> &nbsp;${statusPill(c.status)}</div>
         <div class="small muted">opened ${day(c.createdAt)}${c.releasedAt ? ` · released ${clock(c.releasedAt)} as payment <span class="mono">${esc(c.paymentRef)}</span>, tx <span class="mono">${short(c.releaseTxId)}</span>` : ""}</div>
       </div>
       <div>${tree}</div>
-      ${c.status === "RELEASED" ? `<div class="small muted" style="margin:10px 0 4px">One transaction credited every tier:</div>` +
-        (rel ? table(["Tier", "Party", "Bank", "#Owed from above", "#Passed down", "#Credited"], credits, "")
+      ${c.status === "RELEASED" || c.status === "RELEASING" ? `<div class="small muted" style="margin:10px 0 4px">${c.status === "RELEASED" ? "All bank transfers confirmed:" : "Recorded split; waiting for bank confirmations:"}</div>` +
+        (rel ? table(["Tier", "Party", "Bank", "#Owed from above", "#Passed down", "#Net transfer", "Bank status"], credits, "")
              : `<div class="empty">The split is private to the collection members.</div>`) : ""}
     </div>`;
   }).join("");
@@ -780,7 +780,7 @@ function viewSupply(st, identities = []) {
     <td>${(d.flag === "OVERDUE" || d.flag === "DUE_SOON") ? `<span class="small">${esc(parties[o.debtorId]?.name || o.debtorId)}'s tax deduction at risk</span>` : ""}</td></tr>`);
 
   return `<div class="app-intro">
-      <div><h2>Supply-chain payment workbench</h2><p>Build obligations across as many participating supplier tiers as needed, preserve private commercial terms, collect upstream approval, and release the buyer payment once.</p></div>
+      <div><h2>Supply-chain payment workbench</h2><p>Build obligations across participating supplier tiers, preserve private commercial terms, collect upstream approval, record the buyer's split once, and track bank confirmations before obligations become paid.</p></div>
       <span class="pill info">${chains.length} chain${chains.length === 1 ? "" : "s"} · ${suppliers.length} supplier${suppliers.length === 1 ? "" : "s"} registered</span>
     </div>
     <div class="identity-note"><b>Local signing identities:</b> actions use the installed Fabric certificates listed in each form, and the contract enforces party binding and approval rules. This identity picker is a local demo control, not user authentication. This network setup supports Buyer, Bank A and Bank B participants; only certificates available to this dashboard are selectable. The chain has no three-tier ceiling, but onboarding another bank requires its peer, collection, endorsement and certificate configuration. Account references are simulated; no real account numbers are collected.</div>

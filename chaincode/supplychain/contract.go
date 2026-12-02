@@ -18,8 +18,9 @@ import (
 // Each party registers once with its own identity. The buyer opens a chain with
 // what it owes its Tier-1 supplier. Each supplier then registers what it owes
 // its own downstream supplier, and the tier above it approves, since it is that
-// tier's payment being split. When the buyer releases payment, one transaction
-// pays every approved tier its net share.
+// tier's payment being split. When the buyer releases payment, the contract
+// records net transfer instructions. Each credited party's bank identity
+// confirms its external transfer before the obligations are marked paid.
 //
 // Amounts and invoice references are contract values: they live in a private
 // data collection shared only by the orgs that take part. Everyone else on the
@@ -44,15 +45,19 @@ const (
 	ClassMedium = "MEDIUM"
 
 	ObRegistered = "REGISTERED" // registered by the tier that owes it, awaiting the tier above
-	ObActive     = "ACTIVE"     // approved: will be paid when the buyer releases
+	ObActive     = "ACTIVE"     // approved and eligible for the buyer's release
+	ObReleasing  = "RELEASING"  // awaiting bank confirmation of the external transfer
 	ObPaid       = "PAID"
 	ObWithdrawn  = "WITHDRAWN"
 	ObExcluded   = "EXCLUDED" // never approved, so left out of the release
 
-	ChainOpen     = "OPEN"
-	ChainReleased = "RELEASED"
+	ChainOpen      = "OPEN"
+	ChainReleasing = "RELEASING"
+	ChainReleased  = "RELEASED"
 
-	EventReleased = "ChainReleased"
+	EventReleaseStarted  = "ReleaseStarted"
+	EventCreditConfirmed = "SupplyChainCreditConfirmed"
+	EventReleased        = "ChainReleased"
 
 	FlagOK         = "OK"
 	FlagDueSoon    = "DUE_SOON"
@@ -142,6 +147,8 @@ type Credit struct {
 	Received    int64  `json:"received"`   // owed to this party from the tier above
 	PassedDown  int64  `json:"passedDown"` // of that, what it had registered for the tier below
 	Net         int64  `json:"net"`        // what this party is actually credited
+	Confirmed   bool   `json:"confirmed"`
+	ConfirmedAt int64  `json:"confirmedAt"`
 }
 
 // Release is the private record of how one buyer payment was split.
@@ -247,6 +254,10 @@ func contains(list []string, v string) bool {
 }
 
 // ---- helpers ----------------------------------------------------------------
+
+func validBankID(bankID string) bool {
+	return bankID == "BANKA" || bankID == "BANKB" || bankID == "SPONSORBANK"
+}
 
 func txTime(ctx contractapi.TransactionContextInterface) (int64, error) {
 	ts, err := ctx.GetStub().GetTxTimestamp()
@@ -422,8 +433,8 @@ func (c *SupplyChainContract) RegisterParty(ctx contractapi.TransactionContextIn
 	if !validID(partyID) || name == "" {
 		return fmt.Errorf("partyId must be 2-40 characters of A-Z, 0-9, _ or -, and name is required")
 	}
-	if !validID(bankID) || !validHash(accountHash) {
-		return fmt.Errorf("bankId is required and accountHash must be a SHA-256 hex digest; account numbers are never stored")
+	if !validBankID(bankID) || !validHash(accountHash) {
+		return fmt.Errorf("bankId must be BANKA, BANKB or SPONSORBANK and accountHash must be a SHA-256 hex digest; account numbers are never stored")
 	}
 	switch role {
 	case RoleBuyer:
@@ -434,6 +445,10 @@ func (c *SupplyChainContract) RegisterParty(ctx contractapi.TransactionContextIn
 			return fmt.Errorf("udyam and class apply to suppliers only")
 		}
 	case RoleSupplier:
+		expectedBank := map[string]string{"BankAOrgMSP": "BANKA", "BankBOrgMSP": "BANKB"}[msp]
+		if expectedBank == "" || bankID != expectedBank {
+			return fmt.Errorf("supplier bank %s does not match the caller's registered bank MSP %s", bankID, msp)
+		}
 		if !udyamPattern.MatchString(udyam) {
 			return fmt.Errorf("udyam must look like UDYAM-XX-00-0000000")
 		}
@@ -611,6 +626,9 @@ func (c *SupplyChainContract) RegisterObligation(ctx contractapi.TransactionCont
 			if err != nil {
 				return nil, err
 			}
+			if t.Amount <= 0 || passedDown > int64(^uint64(0)>>1)-t.Amount {
+				return nil, fmt.Errorf("existing downstream amounts for %s are invalid or overflow", debtor.PartyID)
+			}
 			passedDown += t.Amount
 		}
 	}
@@ -624,7 +642,7 @@ func (c *SupplyChainContract) RegisterObligation(ctx contractapi.TransactionCont
 	if err != nil {
 		return nil, err
 	}
-	if passedDown+amount > parentTerms.Amount {
+	if passedDown > parentTerms.Amount || amount > parentTerms.Amount-passedDown {
 		return nil, fmt.Errorf("%s is owed %d paise in this chain and has already registered %d for its suppliers; it cannot pass down %d more", debtor.PartyID, parentTerms.Amount, passedDown, amount)
 	}
 	now, err := txTime(ctx)
@@ -717,10 +735,10 @@ func (c *SupplyChainContract) WithdrawObligation(ctx contractapi.TransactionCont
 	return putJSON(ctx, prefixChain+ob.ChainID, chain)
 }
 
-// ReleasePayment is called by the buyer. In one transaction it works out every
-// approved tier's net share of the buyer's payment, marks those obligations
-// paid and records the split. Obligations still awaiting approval are left out:
-// nobody above agreed to them, so that money goes to the debtor as usual.
+// ReleasePayment is called by the buyer. It records the approved tiers' net
+// shares as transfer instructions. Obligations remain unpaid until every
+// nonzero transfer has been confirmed by the credited party's bank identity.
+// Obligations still awaiting approval are left out of the split.
 func (c *SupplyChainContract) ReleasePayment(ctx contractapi.TransactionContextInterface, chainID string, paymentRef string) (*Chain, error) {
 	caller, err := callerParty(ctx)
 	if err != nil {
@@ -734,7 +752,7 @@ func (c *SupplyChainContract) ReleasePayment(ctx contractapi.TransactionContextI
 		return nil, fmt.Errorf("only %s, the buyer of chain %s, can release its payment; caller is %s", chain.BuyerID, chainID, caller.PartyID)
 	}
 	if chain.Status != ChainOpen {
-		return nil, fmt.Errorf("duplicate: chain %s was already released with payment %s", chainID, chain.PaymentRef)
+		return nil, fmt.Errorf("duplicate: chain %s already has a release with payment %s (status %s)", chainID, chain.PaymentRef, chain.Status)
 	}
 	if !validID(paymentRef) {
 		return nil, fmt.Errorf("paymentRef must be 2-40 characters of A-Z, 0-9, _ or -")
@@ -795,7 +813,7 @@ func (c *SupplyChainContract) ReleasePayment(ctx contractapi.TransactionContextI
 		}
 		sum += net
 		rel.Credits = append(rel.Credits, Credit{PartyID: id, Name: p.Name, Level: level[id], BankID: p.BankID,
-			AccountHash: p.AccountHash, Received: received[id], PassedDown: passed[id], Net: net})
+			AccountHash: p.AccountHash, Received: received[id], PassedDown: passed[id], Net: net, Confirmed: net == 0})
 		chain.CreditedParties = append(chain.CreditedParties, id)
 	}
 	if sum != total {
@@ -805,11 +823,7 @@ func (c *SupplyChainContract) ReleasePayment(ctx contractapi.TransactionContextI
 	for _, o := range obs {
 		switch o.Status {
 		case ObActive:
-			o.Status, o.PaidAt, o.PaidOnTime = ObPaid, now, true
-			if o.Covered43Bh && now > o.StatutoryDueDate {
-				o.PaidOnTime = false
-				o.DaysLate = (now - o.StatutoryDueDate + day - 1) / day
-			}
+			o.Status = ObReleasing
 		case ObRegistered:
 			o.Status = ObExcluded
 		default:
@@ -819,22 +833,147 @@ func (c *SupplyChainContract) ReleasePayment(ctx contractapi.TransactionContextI
 			return nil, err
 		}
 	}
-	chain.Status, chain.ReleasedAt, chain.PaymentRef, chain.ReleaseTxID = ChainReleased, now, paymentRef, rel.TxID
+	chain.Status, chain.PaymentRef, chain.ReleaseTxID = ChainReleasing, paymentRef, rel.TxID
 	if err := putJSON(ctx, prefixChain+chainID, chain); err != nil {
 		return nil, err
 	}
 	if err := putPrivate(ctx, keyRelease+chainID, rel); err != nil {
 		return nil, err
 	}
-	// The event names who was paid, not how much.
+	if allCreditsConfirmed(&rel) {
+		if err := completeRelease(ctx, chain, &rel, now, obs); err != nil {
+			return nil, err
+		}
+		return chain, nil
+	}
 	payload, err := json.Marshal(map[string]interface{}{"chainId": chainID, "paymentRef": paymentRef, "creditedParties": chain.CreditedParties})
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.GetStub().SetEvent(EventReleased, payload); err != nil {
+	if err := ctx.GetStub().SetEvent(EventReleaseStarted, payload); err != nil {
 		return nil, err
 	}
 	return chain, nil
+}
+
+// ConfirmCredit records a successful external transfer. Only the credited
+// party's registered identity, acting through its registered bank MSP, may
+// confirm that party's instruction. Repeated confirmations are harmless.
+func (c *SupplyChainContract) ConfirmCredit(ctx contractapi.TransactionContextInterface, chainID string, partyID string) (*Chain, error) {
+	caller, err := callerParty(ctx)
+	if err != nil {
+		return nil, err
+	}
+	party, err := loadParty(ctx, partyID)
+	if err != nil {
+		return nil, err
+	}
+	msp, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return nil, fmt.Errorf("cannot read caller identity: %v", err)
+	}
+	if caller.PartyID != partyID {
+		return nil, fmt.Errorf("only credited party %s can confirm its bank transfer", partyID)
+	}
+	if msp != party.MSPID {
+		return nil, fmt.Errorf("party %s must confirm through its registered bank MSP %s", partyID, party.MSPID)
+	}
+	chain, err := loadChain(ctx, chainID)
+	if err != nil {
+		return nil, err
+	}
+	if chain.Status != ChainReleasing && chain.Status != ChainReleased {
+		return nil, fmt.Errorf("chain %s has no pending release", chainID)
+	}
+	var rel Release
+	ok, err := getPrivate(ctx, keyRelease+chainID, &rel)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("no release for chain %s is available to this org", chainID)
+	}
+	index := -1
+	for i := range rel.Credits {
+		if rel.Credits[i].PartyID == partyID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil, fmt.Errorf("party %s has no credit in chain %s", partyID, chainID)
+	}
+	if rel.Credits[index].Net == 0 || rel.Credits[index].Confirmed {
+		return chain, nil
+	}
+	now, err := txTime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rel.Credits[index].Confirmed = true
+	rel.Credits[index].ConfirmedAt = now
+	if allCreditsConfirmed(&rel) {
+		obs := make([]*Obligation, 0, len(chain.ObligationIDs))
+		for _, id := range chain.ObligationIDs {
+			o, err := loadObligation(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			obs = append(obs, o)
+		}
+		if err := completeRelease(ctx, chain, &rel, now, obs); err != nil {
+			return nil, err
+		}
+		return chain, nil
+	}
+	if err := putPrivate(ctx, keyRelease+chainID, rel); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(map[string]string{"chainId": chainID, "partyId": partyID})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.GetStub().SetEvent(EventCreditConfirmed, payload); err != nil {
+		return nil, err
+	}
+	return chain, nil
+}
+
+func allCreditsConfirmed(rel *Release) bool {
+	for _, credit := range rel.Credits {
+		if credit.Net > 0 && !credit.Confirmed {
+			return false
+		}
+	}
+	return true
+}
+
+func completeRelease(ctx contractapi.TransactionContextInterface, chain *Chain, rel *Release, now int64, obs []*Obligation) error {
+	for _, o := range obs {
+		if o.Status != ObReleasing {
+			continue
+		}
+		o.Status, o.PaidAt, o.PaidOnTime = ObPaid, now, true
+		if o.Covered43Bh && now > o.StatutoryDueDate {
+			o.PaidOnTime = false
+			o.DaysLate = (now - o.StatutoryDueDate + day - 1) / day
+		}
+		if err := putJSON(ctx, prefixOb+o.ObligationID, o); err != nil {
+			return err
+		}
+	}
+	chain.Status, chain.ReleasedAt = ChainReleased, now
+	if err := putJSON(ctx, prefixChain+chain.ChainID, chain); err != nil {
+		return err
+	}
+	if err := putPrivate(ctx, keyRelease+chain.ChainID, *rel); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]interface{}{"chainId": chain.ChainID, "paymentRef": chain.PaymentRef, "creditedParties": chain.CreditedParties})
+	if err != nil {
+		return err
+	}
+	return ctx.GetStub().SetEvent(EventReleased, payload)
 }
 
 // ---- queries ----------------------------------------------------------------
@@ -905,7 +1044,7 @@ func (c *SupplyChainContract) DeadlineView(ctx contractapi.TransactionContextInt
 		if err := json.Unmarshal(kv.Value, &o); err != nil {
 			return nil, err
 		}
-		if o.Status != ObRegistered && o.Status != ObActive {
+		if o.Status != ObRegistered && o.Status != ObActive && o.Status != ObReleasing {
 			continue
 		}
 		flag, remaining := deadlineFlag(o.Covered43Bh, o.StatutoryDueDate, asOf, warnDays)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -14,6 +15,7 @@ type account struct {
 	Balance int64            `json:"balance"`
 	Liens   map[string]int64 `json:"liens"`  // by hold ID
 	Frozen  bool             `json:"frozen"` // a whole-account freeze, for comparison
+	Opened  bool             `json:"opened"`
 }
 
 func (a *account) liened() int64 {
@@ -62,11 +64,34 @@ type acctReq struct {
 func (s *server) decodeAcct(w http.ResponseWriter, r *http.Request) (string, acctReq, bool) {
 	bank := r.PathValue("bank")
 	var req acctReq
-	if s.bank(bank) == nil || json.NewDecoder(r.Body).Decode(&req) != nil || req.AccountHash == "" {
-		http.Error(w, "unknown bank, or accountHash missing", http.StatusBadRequest)
+	if s.bank(bank) == nil || json.NewDecoder(r.Body).Decode(&req) != nil || !validAccountHash(req.AccountHash) {
+		http.Error(w, "unknown bank, or accountHash must be a lowercase SHA-256 digest", http.StatusBadRequest)
 		return "", req, false
 	}
 	return bank, req, true
+}
+
+func validAccountHash(hash string) bool {
+	return len(hash) == 64 && strings.Trim(hash, "0123456789abcdef") == ""
+}
+
+func validHoldID(id string) bool {
+	if len(id) < 4 || len(id) > 40 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func checkedAdd(a, b int64) (int64, bool) {
+	if b > 0 && a > int64(^uint64(0)>>1)-b {
+		return 0, false
+	}
+	return a + b, true
 }
 
 func (s *server) acctView(bank, hash string) map[string]any {
@@ -91,7 +116,18 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		}
 		a := s.acct(bank, req.AccountHash)
 		s.accts.mu.Lock()
+		if req.Amount < 0 {
+			s.accts.mu.Unlock()
+			http.Error(w, "opening balance cannot be negative", http.StatusBadRequest)
+			return
+		}
+		if a.Opened {
+			s.accts.mu.Unlock()
+			http.Error(w, "account is already open", http.StatusConflict)
+			return
+		}
 		a.Balance = req.Amount
+		a.Opened = true
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
 	})
@@ -108,20 +144,36 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		if s.bank(req.ToBank) == nil || req.ToAccount == "" || req.Amount <= 0 {
+		if s.bank(req.ToBank) == nil || !validAccountHash(req.ToAccount) || req.Amount <= 0 {
 			http.Error(w, "toBank, toAccountHash and a positive amount are required", http.StatusBadRequest)
 			return
 		}
 		from, to := s.acct(bank, req.AccountHash), s.acct(req.ToBank, req.ToAccount)
 		s.accts.mu.Lock()
+		if !from.Opened || !to.Opened {
+			s.accts.mu.Unlock()
+			http.Error(w, "source and destination accounts must be open", http.StatusConflict)
+			return
+		}
+		if from == to {
+			s.accts.mu.Unlock()
+			http.Error(w, "source and destination accounts must differ", http.StatusBadRequest)
+			return
+		}
 		if req.Amount > from.usable() {
 			usable := from.usable()
 			s.accts.mu.Unlock()
 			http.Error(w, fmt.Sprintf("refused: only %d paise of this account is usable", usable), http.StatusForbidden)
 			return
 		}
+		newBalance, ok := checkedAdd(to.Balance, req.Amount)
+		if !ok {
+			s.accts.mu.Unlock()
+			http.Error(w, "destination balance would overflow", http.StatusConflict)
+			return
+		}
 		from.Balance -= req.Amount
-		to.Balance += req.Amount
+		to.Balance = newBalance
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
 	})
@@ -131,8 +183,32 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
+		if !validHoldID(req.HoldID) || req.Amount <= 0 {
+			http.Error(w, "holdId and a positive amount are required", http.StatusBadRequest)
+			return
+		}
 		a := s.acct(bank, req.AccountHash)
 		s.accts.mu.Lock()
+		if !a.Opened {
+			s.accts.mu.Unlock()
+			http.Error(w, "account is not open", http.StatusConflict)
+			return
+		}
+		if old, exists := a.Liens[req.HoldID]; exists {
+			s.accts.mu.Unlock()
+			if old != req.Amount {
+				http.Error(w, "holdId already exists with a different amount", http.StatusConflict)
+				return
+			}
+			writeJSON(w, s.acctView(bank, req.AccountHash))
+			return
+		}
+		if req.Amount > a.usable() {
+			usable := a.usable()
+			s.accts.mu.Unlock()
+			http.Error(w, fmt.Sprintf("lien exceeds the %d paise usable balance", usable), http.StatusConflict)
+			return
+		}
 		a.Liens[req.HoldID] = req.Amount
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
@@ -145,6 +221,11 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		}
 		a := s.acct(bank, req.AccountHash)
 		s.accts.mu.Lock()
+		if !a.Opened {
+			s.accts.mu.Unlock()
+			http.Error(w, "account is not open", http.StatusConflict)
+			return
+		}
 		a.Frozen = req.Amount != 0
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
@@ -158,9 +239,14 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		}
 		a := s.acct(bank, req.AccountHash)
 		s.accts.mu.Lock()
-		if req.Amount > a.Balance || req.Amount > a.liened() {
+		if !a.Opened {
 			s.accts.mu.Unlock()
-			http.Error(w, "recovery exceeds the liened balance", http.StatusConflict)
+			http.Error(w, "account is not open", http.StatusConflict)
+			return
+		}
+		if req.Amount <= 0 || req.Amount > a.Balance || req.Amount > a.liened() {
+			s.accts.mu.Unlock()
+			http.Error(w, "recovery must be positive and cannot exceed the liened balance", http.StatusConflict)
 			return
 		}
 		a.Balance -= req.Amount
@@ -176,7 +262,23 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		}
 		a := s.acct(bank, req.AccountHash)
 		s.accts.mu.Lock()
-		a.Balance += req.Amount
+		if !a.Opened {
+			s.accts.mu.Unlock()
+			http.Error(w, "account is not open", http.StatusConflict)
+			return
+		}
+		if req.Amount <= 0 {
+			s.accts.mu.Unlock()
+			http.Error(w, "deposit amount must be positive", http.StatusBadRequest)
+			return
+		}
+		newBalance, ok := checkedAdd(a.Balance, req.Amount)
+		if !ok {
+			s.accts.mu.Unlock()
+			http.Error(w, "account balance would overflow", http.StatusConflict)
+			return
+		}
+		a.Balance = newBalance
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
 	})
