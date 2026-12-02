@@ -45,7 +45,41 @@ type config struct {
 	ReverseMarginSeconds int64 `json:"reverseMarginSeconds"`
 }
 
-func refundPayer(ctx context.Context, client *http.Client, operator string, p pending) error {
+func refundPayer(ctx context.Context, client *http.Client, operator, banks string, p pending) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		banks+"/bank/"+p.PayerBank+"/payment/"+p.RRN, nil)
+	if err != nil {
+		return fmt.Errorf("create payer payment lookup: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("look up payer payment: %w", err)
+	}
+	var state struct {
+		Debited  bool  `json:"debited"`
+		Reversed bool  `json:"reversed"`
+		Amount   int64 `json:"amount"`
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		resp.Body.Close()
+		return fmt.Errorf("bank simulator returned %s for payer payment", resp.Status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
+		resp.Body.Close()
+		return fmt.Errorf("decode payer payment state: %w", err)
+	}
+	resp.Body.Close()
+	if !state.Debited {
+		log.Printf("watcher: no simulator debit for %s; skipping stale refund replay", p.RRN)
+		return nil
+	}
+	if state.Reversed {
+		return nil
+	}
+	if state.Amount != 0 && state.Amount != p.Amount {
+		return fmt.Errorf("payer bank amount for %s does not match the ledger", p.RRN)
+	}
+
 	body, err := json.Marshal(map[string]any{"rrn": p.RRN, "amount": p.Amount})
 	if err != nil {
 		return fmt.Errorf("encode payer refund: %w", err)
@@ -191,7 +225,7 @@ func main() {
 			case p := <-refunds:
 				delay := time.Second
 				for attempt := 1; ctx.Err() == nil; attempt++ {
-					if err := refundPayer(ctx, client, *operator, p); err == nil {
+					if err := refundPayer(ctx, client, *operator, *banks, p); err == nil {
 						mu.Lock()
 						delete(refundsPending, p.RRN)
 						mu.Unlock()

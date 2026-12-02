@@ -16,8 +16,9 @@ func paymentTestServer(t *testing.T) (*server, *http.ServeMux) {
 	t.Cleanup(func() { presets["healthy"] = old })
 	s := &server{
 		banks: map[string]*bank{
-			"BANKA": {Mode: "healthy", payments: map[string]*entry{}},
-			"BANKB": {Mode: "healthy", payments: map[string]*entry{}},
+			"BANKA":       {Mode: "healthy", payments: map[string]*entry{}},
+			"BANKB":       {Mode: "healthy", payments: map[string]*entry{}},
+			"SPONSORBANK": {Mode: "healthy", payments: map[string]*entry{}},
 		},
 		hang:    time.Millisecond,
 		intents: map[string]paymentIntent{},
@@ -38,6 +39,36 @@ func paymentOp(t *testing.T, mux *http.ServeMux, bank, op string, req payReq) in
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httpReq)
 	return rec.Code
+}
+
+func TestFloatPayoutRecordsNetAmountSeparatelyFromEscrowCredit(t *testing.T) {
+	s, mux := paymentTestServer(t)
+	req := payReq{
+		RRN: "RRN-PAYOUT1", Amount: 100_000, PayerBank: "BANKA",
+		PayeeBank: "SPONSORBANK", MerchantID: "M001",
+	}
+	if code := paymentOp(t, mux, "BANKA", "debit", req); code != http.StatusOK {
+		t.Fatalf("debit status %d, want 200", code)
+	}
+	if code := paymentOp(t, mux, "SPONSORBANK", "credit", req); code != http.StatusOK {
+		t.Fatalf("escrow credit status %d, want 200", code)
+	}
+	payout := payReq{RRN: req.RRN, Amount: 97_640}
+	if code := paymentOp(t, mux, "SPONSORBANK", "payout", payout); code != http.StatusOK {
+		t.Fatalf("merchant payout status %d, want 200", code)
+	}
+
+	s.banks["SPONSORBANK"].mu.Lock()
+	e := s.banks["SPONSORBANK"].payments[req.RRN]
+	s.banks["SPONSORBANK"].mu.Unlock()
+	if e == nil || !e.Credited || !e.PaidOut || e.Amount != req.Amount || e.PaidOutAmount != payout.Amount {
+		t.Fatalf("expected gross escrow credit and net payout to remain distinct, got %+v", e)
+	}
+
+	payout.Amount--
+	if code := paymentOp(t, mux, "SPONSORBANK", "payout", payout); code != http.StatusConflict {
+		t.Fatalf("payout RRN reused with a different amount returned %d, want 409", code)
+	}
 }
 
 func TestBankOperationsAreIdempotentAndRejectRRNReuse(t *testing.T) {
@@ -148,5 +179,26 @@ func TestSupplierCreditDoesNotEnterUPIConfirmationJournal(t *testing.T) {
 	req.PayeeBank = "BANKB"
 	if code := paymentOp(t, mux, "BANKA", "supplier-credit", req); code != http.StatusConflict {
 		t.Fatalf("supplier credit sent to the wrong bank returned %d, want 409", code)
+	}
+}
+
+func TestSupplierCreditAllowsPayerAndPayeeAtSameBank(t *testing.T) {
+	s, mux := paymentTestServer(t)
+	batch := payReq{RRN: "UTR-000002", Amount: 1000, PayerBank: "BANKA"}
+	if code := paymentOp(t, mux, "BANKA", "supplier-debit", batch); code != http.StatusOK {
+		t.Fatalf("same-bank supplier debit status %d, want 200", code)
+	}
+	credit := payReq{
+		RRN: "UTR-000002-TIER1", BatchRef: batch.RRN, Amount: 400,
+		PayerBank: "BANKA", PayeeBank: "BANKA",
+	}
+	if code := paymentOp(t, mux, "BANKA", "supplier-credit", credit); code != http.StatusOK {
+		t.Fatalf("same-bank supplier credit status %d, want 200", code)
+	}
+	s.banks["BANKA"].mu.Lock()
+	e := s.banks["BANKA"].payments[credit.RRN]
+	s.banks["BANKA"].mu.Unlock()
+	if e == nil || !e.SupplierCredited || e.Amount != credit.Amount {
+		t.Fatalf("same-bank supplier credit was not recorded: %+v", e)
 	}
 }

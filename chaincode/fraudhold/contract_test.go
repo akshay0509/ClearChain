@@ -366,7 +366,7 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 		t.Fatalf("the unconfirmed repayment must reserve its claim amount, got %+v", c)
 	}
 	w.wantErr(w.hold(InvestigatorMSP, bankA, "HOLD-PENDING", "CMP-1", "RRN-ONWARD", 4_000_000,
-		"BNSS-106", "NCRP-2026-0001"), "has Rs 30000.00 left to recover")
+		"BNSS-106", "NCRP-2026-0001"), "only Rs 30000.00 of the victims' money from RRN-ONWARD is still in that account")
 
 	// Both holds on the one transfer were closed, and nothing of it is left to hold.
 	var tr *Transfer

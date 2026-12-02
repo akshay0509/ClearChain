@@ -1394,7 +1394,15 @@ func main() {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /", http.FileServer(http.FS(web)))
+	files := http.FileServer(http.FS(web))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("GET /api/orgs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, orgs)
@@ -1527,7 +1535,7 @@ func main() {
 		}
 		s.mu.Unlock()
 	}()
-	log.Printf("ClearChain dashboard on http://localhost%s (databases on %s, switches %v, bank simulator %s)", *addr, *host, s.switches, s.banksURL)
+	log.Printf("ClearChain dashboard on http://%s (databases on %s, switches %v, bank simulator %s)", *addr, *host, s.switches, s.banksURL)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

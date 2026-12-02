@@ -42,8 +42,9 @@ type entry struct {
 	SupplierCredited bool   `json:"supplierCredited"`
 	BatchRef         string `json:"batchRef,omitempty"`
 	// PaidOut: the bank paid this amount out of the settlement float it holds.
-	PaidOut bool  `json:"paidOut"`
-	Amount  int64 `json:"amount"`
+	PaidOut       bool  `json:"paidOut"`
+	PaidOutAmount int64 `json:"paidOutAmount,omitempty"`
+	Amount        int64 `json:"amount"`
 }
 
 type paymentIntent struct {
@@ -177,7 +178,8 @@ func (s *server) handleOp(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	beh := presets[b.Mode]
 	b.requests++
-	if existing := b.payments[req.RRN]; existing != nil && existing.Amount > 0 && existing.Amount != req.Amount {
+	if existing := b.payments[req.RRN]; existing != nil && op != "payout" &&
+		existing.Amount > 0 && existing.Amount != req.Amount {
 		b.mu.Unlock()
 		http.Error(w, "RRN already exists with a different amount", http.StatusConflict)
 		return
@@ -233,6 +235,11 @@ func (s *server) handleOp(w http.ResponseWriter, r *http.Request) {
 			}
 		case "payout":
 			if existing.PaidOut {
+				if existing.PaidOutAmount != req.Amount {
+					b.mu.Unlock()
+					http.Error(w, "RRN already paid out with a different amount", http.StatusConflict)
+					return
+				}
 				b.mu.Unlock()
 				writeJSON(w, map[string]string{"status": "OK", "rrn": req.RRN, "idempotent": "true"})
 				return
@@ -291,13 +298,14 @@ func (s *server) handleOp(w http.ResponseWriter, r *http.Request) {
 		e.Returned = true
 	case "payout":
 		e.PaidOut = true
+		e.PaidOutAmount = req.Amount
 	case "supplier-debit":
 		e.SupplierDebited = true
 	case "supplier-credit":
 		e.SupplierCredited = true
 		e.BatchRef = req.BatchRef
 	}
-	if req.Amount > 0 {
+	if req.Amount > 0 && op != "payout" {
 		e.Amount = req.Amount
 	}
 	b.mu.Unlock()
@@ -348,8 +356,8 @@ func (s *server) validatePaymentOperation(bankID, op string, req payReq) error {
 	}
 	if op == "supplier-credit" {
 		if !validBankID(req.PayerBank) || !validBankID(req.PayeeBank) ||
-			req.PayerBank == req.PayeeBank || req.PayeeBank != bankID || !validRRN(req.BatchRef) {
-			return fmt.Errorf("supplier credit must identify a different supported payer bank and this payee bank")
+			req.PayeeBank != bankID || !validRRN(req.BatchRef) {
+			return fmt.Errorf("supplier credit must identify a supported payer bank and this payee bank")
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -263,7 +263,7 @@ func run() error {
 	for _, a := range []struct {
 		bank, h string
 		bal     int64
-	}{{"BANKA", victim1, 10_000_000}, {"SPONSORBANK", victim2, 10_000_000}, {"BANKB", mule, 2_500_000}, {"BANKA", second, 0}} {
+	}{{"BANKA", victim1, 10_000_000}, {"SPONSORBANK", victim2, 10_000_000}, {"BANKB", mule, 2_500_000}, {"BANKA", second, 0}, {"BANKA", shop, 0}} {
 		if _, _, err := bank("/bank/"+a.bank+"/account", map[string]any{"accountHash": a.h, "amount": a.bal}); err != nil {
 			return err
 		}
