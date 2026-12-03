@@ -2,6 +2,7 @@ cd ~/drunix
 export PATH="/usr/local/go/bin:$PATH"
 make peer orderer configtxgen configtxlator osnadmin cryptogen discover ledgerutil
 
+docker pull npcioss/drunix-baseos:1.0
 
 cd ~/drunix/drunix-network/ClearChain
 [ -e config ] || ln -s ../config config
@@ -21,7 +22,7 @@ cd ~/drunix/drunix-network/ClearChain
 cd ~/drunix/drunix-network/ClearChain/services
 mkdir -p bin
 go build -o bin/ ./cmd/...
-
+./bin/setup
 
 ./bin/banksim -notify http://localhost:9103/credited -healthy-fail-rate 0
 ./bin/operator

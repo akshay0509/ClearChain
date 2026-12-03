@@ -207,7 +207,7 @@ const day = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "
 const short = (h) => h ? esc(h.slice(0, 8)) + "…" : "—";
 const statusPill = (s) => {
   const cls = { HEALTHY: "ok", DEGRADED: "bad", PROBING: "warn", SUCCESS: "ok", DECLINED: "bad", PENDING: "warn", DUPLICATE: "dim",
-    FAILED_REVERSED: "warn", PAYER_FAILED: "dim", ACTIVE: "warn", DISBURSED: "ok", RELEASED: "dim", PAID: "ok",
+    DOWN: "bad", FAILED_REVERSED: "warn", PAYER_FAILED: "dim", ACTIVE: "warn", DISBURSED: "ok", RELEASED: "dim", PAID: "ok",
     REGISTERED: "warn", WITHDRAWN: "dim", EXCLUDED: "dim", OPEN: "info", COMPLETE: "ok", PENDING_REPAYMENT: "warn" }[s] || "dim";
   return `<span class="pill ${cls}">${esc(s)}</span>`;
 };
@@ -289,26 +289,73 @@ function rupeesToPaise(v) {
   return n;
 }
 
+function simulatorFlagMismatches(st, bankState) {
+  if (!bankState?.up) return [];
+  const flags = Object.fromEntries((st.healthflag?.flag || []).map((f) => [f.bankId, f]));
+  return (bankState.banks || []).filter((b) =>
+    ["down", "degraded"].includes(b.mode) && flags[b.bank]?.status !== "DEGRADED");
+}
+
+function healthModeNotice(st, bankState) {
+  const mismatches = simulatorFlagMismatches(st, bankState);
+  if (!mismatches.length) return "";
+  const cfg = (st.healthflag?.config || [])[0];
+  const minSample = Number.isInteger(cfg?.minSample) ? cfg.minSample : null;
+  const sampleText = minSample
+    ? `Each observer needs at least ${minSample} measurements in its window, and the measurements must cross a configured timeout, failure, or latency threshold. Both observations are required before a degraded flag can be committed.`
+    : "Switch and NPCI must measure the failure and commit a shared degraded flag before routing changes.";
+  const mismatchSummary = mismatches.map((b) => {
+    const status = (st.healthflag?.flag || []).find((f) => f.bankId === b.bank)?.status || "no flag";
+    return `${b.bank} simulator ${b.mode.toUpperCase()} (flag ${status})`;
+  }).join(", ");
+  return `<div class="notice"><b>Simulator is unavailable/degraded; ledger routing flag is not degraded.</b>
+    ${esc(mismatchSummary)}.
+    Simulator mode does not directly change ledger state. ${sampleText}
+    Until the committed flag is DEGRADED, a payment may debit the payer, time out at the payee, and later be reversed. Scenario 1 demonstrates the health transition, not a guarantee that every payment is protected during detection.</div>`;
+}
+
 // ---------- operator overview and scenario lab ----------
 function viewOverview(st, switches, bankState, payments) {
   const flags = (st.healthflag?.flag || []);
+  const registeredBanks = st.healthflag?.bank || [];
   const degraded = flags.filter((f) => f.status === "DEGRADED").length;
   const probing = flags.filter((f) => f.status === "PROBING").length;
   const onlineSwitches = (switches || []).filter((s) => s.up).length;
+  const simulatorBanks = bankState?.banks || [];
+  const downBanks = simulatorBanks.filter((b) => b.mode === "down");
+  const degradedBanks = simulatorBanks.filter((b) => b.mode === "degraded");
   const recent = (payments || []).slice(0, 5).map((p) =>
     `<tr><td class="mono">${esc(p.rrn)}</td><td>${esc(p.payerBank)} → ${esc(p.payeeBank)}</td><td class="num">${rupees(p.amount)}</td><td>${statusPill(p.status)}</td><td>${clock(p.recordedAt)}</td></tr>`);
-  const healthSummary = degraded ? `${degraded} bank${degraded === 1 ? "" : "s"} degraded` : probing ? `${probing} bank${probing === 1 ? "" : "s"} probing` : "No active degradation";
-  const healthClass = degraded ? "bad" : probing ? "warn" : "ok";
+  const completeHealthFlags = registeredBanks.length > 0 &&
+    registeredBanks.every((bank) => flags.some((flag) => flag.bankId === bank.bankId));
+  const healthStatus = degraded ? "DEGRADED" : probing ? "PROBING" : completeHealthFlags ? "HEALTHY" : "UNKNOWN";
+  const healthSummary = degraded
+    ? `${degraded} committed degraded flag${degraded === 1 ? "" : "s"}`
+    : probing
+      ? `${probing} committed probe state${probing === 1 ? "" : "s"}`
+      : completeHealthFlags
+        ? "Committed routing flags; not a live availability check"
+        : flags.length
+          ? "Committed health flags are incomplete"
+          : "No committed health flags available";
+  const simulatorSummary = !bankState?.up
+    ? "Unavailable"
+    : downBanks.length
+      ? `${downBanks.map((b) => b.bank).join(", ")} set DOWN`
+      : degradedBanks.length
+        ? `${degradedBanks.map((b) => b.bank).join(", ")} set DEGRADED`
+        : "All simulator modes set to healthy";
   return `<div class="app-intro">
       <div><h2>Payment operations</h2><p>Monitor network health, submit a local test payment, and follow settlement, supplier obligations, and fraud recovery from committed network state.</p></div>
       <span class="pill info">LOCAL SIMULATION · NO REAL PAYMENT RAILS</span>
     </div>
     <div class="overview-grid">
       <div class="overview-stat"><div class="small muted">Switch availability</div><div class="v">${onlineSwitches} / ${(switches || []).length}</div><span class="small muted">payment switches responding</span></div>
-      <div class="overview-stat"><div class="small muted">Bank health</div><div class="v">${statusPill(degraded ? "DEGRADED" : probing ? "PROBING" : "HEALTHY")}</div><span class="small muted">${esc(healthSummary)}</span></div>
-      <div class="overview-stat"><div class="small muted">Bank simulator</div><div class="v">${bankState?.up ? "Connected" : "Unavailable"}</div><span class="small muted">${bankState?.up ? `${(bankState.banks || []).length} simulated banks` : esc(bankState?.error || "No simulator response")}</span></div>
+      <div class="overview-stat"><div class="small muted">Committed routing flags</div><div class="v">${statusPill(healthStatus)}</div><span class="small muted">${esc(healthSummary)}</span></div>
+      <div class="overview-stat"><div class="small muted">Bank simulator modes</div><div class="v">${esc(simulatorSummary)}</div><span class="small muted">${bankState?.up ? "Local simulator setting; separate from committed flags" : esc(bankState?.error || "No simulator response")}</span></div>
       <div class="overview-stat"><div class="small muted">Viewing peer data</div><div class="v">${esc(st.org.label)}</div><span class="small muted">Perspective only; not user authentication</span></div>
     </div>
+    ${healthModeNotice(st, bankState)}
     <h2>Work areas</h2>
     <div class="module-grid">
       <div class="panel module-card"><h3>Payments</h3><p>Create a test payment, let the switch choose an available instance, and inspect bank activity and the ledger record.</p><button class="primary" data-go-tab="payments">Open payments</button></div>
@@ -413,6 +460,7 @@ function viewPayments(st, switches, bankState, payments, trace) {
   </div>` : `<div class="panel empty">Submit a test payment or select a ledger record below to inspect its real request, routing, bank and ledger evidence.</div>`;
 
   return `<div class="notice"><b>Interactive prototype only.</b> Payments and bank modes affect the local simulator, not real bank rails. Bank behavior settings are not themselves ledger health flags; the switch and NPCI must measure, agree, and commit a flag before routing changes.</div>
+    ${healthModeNotice(st, bankState)}
     <div class="grid">
       <div class="panel">
         <h2 style="margin-top:0">Submit a test payment</h2>
@@ -584,6 +632,7 @@ function viewHealth(st, switches, bankState) {
     </div>
     <h2>Bank simulator controls <span class="small muted">· local test environment</span></h2>
     <div class="panel">${simulator}</div>
+    ${healthModeNotice(st, bankState)}
     <h2>Bank health flags</h2>
     <div class="notice">${esc(observationNote)}</div>
     ${cfg ? `<div class="small muted" style="margin:-4px 0 10px">Degraded at ≥ ${cfg.timeoutRateBps / 100}% timeouts, ≥ ${cfg.failureRateBps / 100}% failures or p95 ≥ ${cfg.p95LatencyMs} ms over ≥ ${cfg.minSample} payments · cool-down ${cfg.cooldownSeconds}s · probe share ${cfg.probeShareBps / 100}% · set by NPCI</div>` : ""}

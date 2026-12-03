@@ -591,6 +591,57 @@ function queryChaincode() {
 }
 
 
+# Stop network without deleting ledgers, chaincode state, or generated artifacts
+function networkShallowDown() {
+  infoln "Shallow stopping network without deleting persistent data"
+
+  local COMPOSE_BASE_FILES="-f compose/${COMPOSE_FILE_BASE} -f compose/${CONTAINER_CLI}/${CONTAINER_CLI}-${COMPOSE_FILE_BASE}"
+  local COMPOSE_CA_FILES="-f compose/${COMPOSE_FILE_CA}"
+  local COMPOSE_FILES="${COMPOSE_BASE_FILES} ${COMPOSE_CA_FILES}"
+
+  # Stop Yugabyte containers without removing their containers or volumes.
+  if [ "${DATABASE}" == "yugabyte" ]; then
+    ${CONTAINER_CLI_COMPOSE} -f scripts/yugabyte/compose.yaml stop
+  fi
+
+  # Stop peers, orderers, CAs, and related services without removing volumes.
+  if [ "${CONTAINER_CLI}" == "docker" ]; then
+    DOCKER_SOCK=$DOCKER_SOCK ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} stop
+  elif [ "${CONTAINER_CLI}" == "podman" ]; then
+    ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} stop
+  else
+    fatalln "Container CLI ${CONTAINER_CLI} not supported"
+  fi
+}
+
+# Restart network without deleting ledgers, chaincode state, or generated artifacts
+function networkShallowRestart() {
+  infoln "Shallow restarting network without deleting persistent data"
+
+  local COMPOSE_BASE_FILES="-f compose/${COMPOSE_FILE_BASE} -f compose/${CONTAINER_CLI}/${CONTAINER_CLI}-${COMPOSE_FILE_BASE}"
+  local COMPOSE_CA_FILES="-f compose/${COMPOSE_FILE_CA}"
+  local COMPOSE_FILES="${COMPOSE_BASE_FILES} ${COMPOSE_CA_FILES}"
+
+  # Stop containers only. Do not remove containers, volumes, or generated artifacts.
+  if [ "${DATABASE}" == "yugabyte" ]; then
+    ${CONTAINER_CLI_COMPOSE} -f scripts/yugabyte/compose.yaml stop
+  fi
+
+  if [ "${CONTAINER_CLI}" == "docker" ]; then
+    DOCKER_SOCK=$DOCKER_SOCK ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} stop
+  elif [ "${CONTAINER_CLI}" == "podman" ]; then
+    ${CONTAINER_CLI_COMPOSE} ${COMPOSE_FILES} stop
+  else
+    fatalln "Container CLI ${CONTAINER_CLI} not supported"
+  fi
+
+  # Start the existing network using its existing volumes and artifacts.
+  networkUp
+
+  # The CA compose file is separate from the base network compose file.
+  ${CONTAINER_CLI_COMPOSE} -f compose/${COMPOSE_FILE_CA} up -d
+}
+
 # Tear down running network
 function networkDown() {
 
@@ -797,6 +848,10 @@ elif [ "$MODE" == "restart" ]; then
   infoln "Restarting network"
   networkDown
   networkUp
+elif [ "$MODE" == "shallow-restart" ]; then
+  networkShallowRestart
+elif [ "$MODE" == "shallow-down" ]; then
+  networkShallowDown
 elif [ "$MODE" == "deployCC" ]; then
   infoln "deploying chaincode on channel '${CHANNEL_NAME}'"
   deployCC

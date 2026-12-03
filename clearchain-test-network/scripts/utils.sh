@@ -168,6 +168,8 @@ function printHelp() {
     println "      \033[0;32mdeployCC\033[0m - Deploy a chaincode to a channel (defaults to asset-transfer-basic)"
     println "      \033[0;32mcc\033[0m - chaincode functions, use \"network.sh cc -h\" for options"
     println "      \033[0;32mdown\033[0m - Bring down the network"
+    println "      \033[0;32mshallow-down\033[0m - Stop the network without deleting persistent data"
+    println "      \033[0;32mshallow-restart\033[0m - Restart the network while preserving persistent data"
     println
     printPrerequisites
     println "    Flags:"

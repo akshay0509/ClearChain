@@ -1,6 +1,6 @@
 # ClearChain Demo Results
 
-The four scripted scenarios completed on a freshly rebuilt eight-organization Drunix network. All bank activity and account effects described here were simulated.
+The four scripted scenarios ran on an eight-organization Drunix network. All bank activity and account effects described here were simulated.
 
 | Pillar | Demonstrated outcome |
 |---|---|
@@ -19,14 +19,14 @@ Load outcomes:
 
 | Outcome | Count |
 |---|---:|
-| Successful | 1,560 |
-| Declined: degraded | 681 |
+| Successful | 1,567 |
+| Declined: degraded | 677 |
 | Declined: recovering | 300 |
-| Pending: payee confirmation missing | 39 |
-| Failed and reversed after payee rejection | 15 |
-| Payer bank did not debit | 5 |
+| Pending: payee confirmation missing | 43 |
+| Failed and reversed after payee rejection | 11 |
+| Payer bank did not debit | 2 |
 
-Pillar 1 runs with settlement recording disabled. Its pending/no-confirmation outcomes are not reconciled by this scenario; the settlement and reversal lifecycle is demonstrated separately in Pillar 2.
+The load generator continues while Switch and NPCI collect evidence. During this detection window the old committed flag can still admit payments: in this run, 11 payee rejections were directly reversed by the switch and 43 timed-out payments remained pending without settlement reconciliation. After the `DEGRADED` flag reached both switch caches, the separate explicit checks verified pre-debit declines. Pillar 1 demonstrates eventual health-aware routing, not protection from every payment during detection.
 
 ## 2. Merchant settlement
 
@@ -34,11 +34,11 @@ A Rs 1,000 payment produced a Rs 976.40 merchant payout, with Rs 20.00 aggregato
 
 All 100 concurrent payments completed successfully with 100 distinct payout records. A deliberately unconfirmed Rs 2,500 payment was reversed 46 seconds after debit, 14 seconds before its configured 60-second deadline. The float was not used for that payment. The settlement cycle restored the float to Rs 50,00,000.00.
 
-The operator settlement file contained 101 rows: the first merchant payout and the 100-payment burst. SQL reconciliation matched all 101 rows against committed ledger state, with no amount or bank differences, missing file rows, unconfirmed rows, or additional confirmed records outside the file.
+The operator settlement file contained 101 rows: the first merchant payout and the 100-payment burst. SQL reconciliation matched all 101 rows with no amount or bank differences, missing file rows, or unconfirmed file entries. It also reported 83 confirmed ledger payments not in the file and a reversal from before this demo run. The reconciliation script permits such extra ledger rows, so this run verifies the file entries but does not establish that the ledger was otherwise empty.
 
 ## 3. Multi-tier supplier payments
 
-For chain `PO-1796286653`, the buyer released Rs 10,00,000 across three supplier tiers:
+For chain `PO-1796319020`, the buyer released Rs 10,00,000 across three supplier tiers:
 
 | Tier | Received from upstream | Registered downstream | Retained |
 |---|---:|---:|---:|
