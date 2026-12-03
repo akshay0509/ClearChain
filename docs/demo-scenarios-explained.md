@@ -55,8 +55,8 @@ The names are part of the demo story, not one continuous set of real accounts. I
 |---|---|
 | `refused, as it should be` | The demo deliberately tried an action that should be blocked. The refusal is a successful check of a rule, not a failed demo. |
 | `DECLINED ... debited:false` | The switch stopped the payment before the payer bank was asked to debit. |
-| `PENDING:PAYEE_BANK_NO_CONFIRMATION` | The switch and payer-bank simulator recorded a debit status, but the receiving-bank simulator recorded no credit status. This is not a successful payment or a change to an account balance. |
-| `FAILED_REVERSED:PAYEE_BANK_REJECTED` | This is the application's result label. In this run the receiving-bank simulator returned a non-timeout error; the output does not show a real bank's explicit rejection. The switch then recorded a reversal status at the payer-bank simulator. No account balance was refunded. |
+| `PENDING:<reason>` | The payer debit was recorded, but the payee credit was not confirmed when the response was returned. Reconciliation may later confirm the credit or commit a reversal. It is not proof of a successful payment or a changed account balance. |
+| `FAILED_REVERSED:PAYEE_BANK_REJECTED` (older run) | This pre-fix result label followed a non-timeout payee-credit error; it does not establish that a real bank explicitly rejected credit. Current code keeps ambiguous credit outcomes pending for reconciliation instead of immediately reversing them. |
 | Ledger status `DEBITED` | The settlement ledger recorded the switch's report of a payer debit; the receiving-bank credit is not confirmed. |
 | Ledger status `CONFIRMED` | The Sponsor Bank identity confirmed a credit status for the logical escrow. It does not mean an escrow account balance changed. |
 | `PAID_OUT` | The ledger payout allocation was committed. Check the Sponsor Bank simulator's separate `paidOut` record to confirm its follow-up; this does not change a merchant account balance. |
@@ -119,26 +119,23 @@ The diagram shows status and ledger-record flow, not cash movement. The ledger c
 3. After the evidence satisfies the demo's rules, both organizations commit the `DEGRADED` flag. The switches then decline new payments to Bank B before asking Bank A to debit.
 4. When the simulator is healthy again, the ledger does not immediately jump back to `HEALTHY`. It moves through a cool-down and `PROBING`, then returns to `HEALTHY` after successful probes.
 
-### What the recorded numbers say
+### What the latest recorded run says
 
-The run sent **2,600 payments at 20 per second for 130 seconds**. The committed flag reached the switches **6.7 seconds after** the simulator was set to degraded. During that evidence-collection gap, the switches still had the previous committed `HEALTHY` flag:
+The run sent **2,600 payments at 20 per second for 130 seconds**. Both switches observed the committed degraded flag **6.9 seconds after** the simulator was set to degraded. During that evidence-collection gap, the previous `HEALTHY` flag could still admit payments:
 
-| Result | Count | Meaning |
+| Load-generator result | Count | Meaning |
 |---|---:|---|
-| Successful | 1,567 | Bank B's simulator recorded a credit status. |
-| Declined: degraded | 677 | Stopped after the degraded flag was available. |
-| Declined: recovering | 300 | Stopped while the bank was recovering. |
-| Failed and reversed after non-timeout error | 11 | Bank B's simulator returned a non-timeout error; Bank A's simulator recorded a reversal status. |
-| Pending without payee confirmation | 43 | The payer-bank simulator recorded a debit status, but Bank B's simulator recorded no credit status. No account balance changed. |
-| Payer bank did not debit | 2 | The payment did not proceed. |
+| Successful | 1,580 | Bank B's simulator recorded a credit status. |
+| Declined: degraded | 667 | Stopped after the degraded flag was available. |
+| Declined: recovering | 304 | Stopped while the bank was recovering. |
+| Pending: payee bank no confirmation | 43 | Debit was recorded; payee credit was not confirmed at response time. |
+| Pending: payee outcome unknown | 6 | Debit was recorded; the initial payee-credit result was ambiguous. |
 
-These counts are from the recorded run before the current Pillar 1 lifecycle changes. They are historical output, not a verification of the current script.
+The 49 pending responses were subsequently reconciled: Bank A's simulator recorded 49 reversals, Bank B recorded 1,580 credits, and the script's final run-prefix drain found no payments left pending. The separate explicit checks through both switches declined before debit after the flag reached their caches.
 
-**Important:** this demonstrates a committed health flag and pre-debit declines after that flag reaches the switches. It does **not** show that every payment is protected during the time it takes to collect health evidence. The simulator totals show 1,621 Bank A debit records and 11 reversal records, versus 1,567 Bank B credit records. The difference is the 43 `PENDING` payments.
+The bank simulator records per-payment status; these operations do not update customer account balances. The routing-decision sample reported p50 **4.922 μs**, p99 **40.733 μs**, and max **1,231.619 μs**. The cache timestamps reported **-8 ms** relative to the proposer's response—the cache timestamp preceded that response, so this measurement does not establish positive replication lag. The dashboard was not running, so the optional automatic switch-failover check was skipped.
 
-The bank simulator's UPI operations record per-payment status flags; they do not update customer account balances. So these 43 are unmatched debit records in the simulator log, not money transferred to Bank B, escrow, or a merchant. No real money or customer balance moved.
-
-The current Pillar 1 script enables settlement, starts the bank adapter and deadline watcher, and gives this run a unique RRN prefix. It waits for the run's ledger records and reconciliation work to drain. The immediate load-generator response can still be `PENDING`; that means the credit was not yet confirmed at response time, not that it remains unresolved at the end of the demo.
+The current Pillar 1 script enables settlement, starts the bank adapter and deadline watcher, and gives this run a unique RRN prefix. It waits for the run's ledger records and reconciliation work to drain. The immediate load-generator response can still be `PENDING`; that means the credit was not confirmed at response time, not that it remains unresolved at the end of the demo.
 
 The current switch does not treat a non-timeout payee-credit error as proof that no credit occurred. It records the debited payment as pending; the bank adapter or watcher checks the receiving bank's state and confirms an applied credit or requests a ledger reversal before refunding the payer. These remain simulator status records and do not change customer balances.
 

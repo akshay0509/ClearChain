@@ -297,4 +297,4 @@ If you edit on Windows and run in WSL, `tools/wsl-sync.sh` copies the working co
 
 ## Technical documentation
 
-See the [plain-language scenario guide](docs/demo-scenarios-explained.md) to understand the participants, money flows, and demo output. [Demo run results](docs/demo-run-results.md) summarize the recorded outcomes; [Raju's demo guide](docs/raju-demo-guide.md) provides a presentation narrative. For the network architecture, identity and endorsement model, private data handling, and transaction validation and commit lifecycle, see [the technical explanation](docs/technical-explanation.md).
+See the [plain-language scenario guide](docs/demo-scenarios-explained.md) to understand the participants, money flows, and demo output. [Demo run results](docs/demo-run-results.md) record the latest post-fix network runs and their validation caveats; [Raju's demo guide](docs/raju-demo-guide.md) provides a presentation narrative. For the network architecture, identity and endorsement model, private data handling, and transaction validation and commit lifecycle, see [the technical explanation](docs/technical-explanation.md).

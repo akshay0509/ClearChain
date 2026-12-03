@@ -18,51 +18,51 @@ Setup complete.
 == Starting bank systems, operator hop, two switches, bank adapter, aggregator service and watcher
 float at start: Rs 5000000.00
 
-== 1. A customer pays Raju Electronics Rs 1,000 (RRN M179631889901)
-{"rrn":"M179631889901","outcome":"SUCCESS","debited":true,"totalMs":130}
-payout on the ledger: gross Rs 1000  = merchant Rs 976.4 + aggregator fee Rs 20 + GST Rs 3.6   (float lane 2)
-ledger timestamps: debited 1796318899, escrow credit confirmed 1796318901, merchant paid out 1796318902  -> status PAID_OUT
+== 1. A customer pays Raju Electronics Rs 1,000 (RRN M179632567001)
+{"rrn":"M179632567001","outcome":"SUCCESS","debited":true,"totalMs":131}
+payout on the ledger: gross Rs 1000  = merchant Rs 976.4 + aggregator fee Rs 20 + GST Rs 3.6   (float lane 13)
+ledger timestamps: debited 1796325670, escrow credit confirmed 1796325672, merchant paid out 1796325673  -> status PAID_OUT
 sponsor bank's own record: {"debited":false,"credited":true,"reversed":false,"returned":false,"supplierDebited":false,"supplierCredited":false,"paidOut":true,"paidOutAmount":97640,"amount":100000}
-from the escrow credit landing to the merchant being paid: 3041 ms
+from the escrow credit landing to the merchant being paid: 2719 ms
 float now: Rs 4999023.60 (down by the merchant amount only)
 
 == 2. A payout is refused until the sponsor bank has confirmed the escrow credit
-{"rrn":"S179631889901","outcome":"PENDING","reason":"PAYEE_BANK_NO_CONFIRMATION","debited":true}
-on the ledger: status DEBITED, debited at 1796318903, deadline 1796318963 (60s later)
+{"rrn":"S179632567001","outcome":"PENDING","reason":"PAYEE_BANK_NO_CONFIRMATION","debited":true}
+on the ledger: status DEBITED, debited at 1796325674, deadline 1796325734 (60s later)
 the aggregator asks for a payout anyway:
-   refused: payment S179631889901 is DEBITED; a payout needs the escrow credit to be confirmed first
+   refused: payment S179632567001 is DEBITED; a payout needs the escrow credit to be confirmed first
 the watcher's request to reverse it now, well before the deadline:
-   refused: too early: the reversal window for S179631889901 opens in 41s (deadline in 56s)
+   refused: too early: the reversal window for S179632567001 opens in 41s (deadline in 56s)
 
 == 3. The same RRN arrives again
 at the same switch:
-{"rrn":"M179631889901","outcome":"DUPLICATE","reason":"RRN_ALREADY_PROCESSED","debited":false}
+{"rrn":"M179632567001","outcome":"DUPLICATE","reason":"RRN_ALREADY_PROCESSED","debited":false}
 at a different switch, which has never seen it:
-{"rrn":"M179631889901","outcome":"DUPLICATE","reason":"RRN_ALREADY_APPLIED_BY_BANK","debited":false}
+{"rrn":"M179632567001","outcome":"DUPLICATE","reason":"RRN_ALREADY_APPLIED_BY_BANK","debited":false}
    the payer bank recognized the RRN; no second debit or settlement record was created
 a second payout request for it:
-   refused: duplicate: payment M179631889901 was already paid out at 1796318902
-still one payment, status PAID_OUT, paid out once at 1796318902
+   refused: duplicate: payment M179632567001 was already paid out at 1796325673
+still one payment, status PAID_OUT, paid out once at 1796325673
 
 == 4. 100 merchant payments at the same instant
-   sent 100 payments at once (RRN prefix B1796318899), all answered in 551ms
+   sent 100 payments at once (RRN prefix B1796325670), all answered in 286ms
    totals: SUCCESS=100
-   all 100 recorded, confirmed and paid out 6.9s after the last switch response
-   aggregator: 101 payouts committed, 0 refused, 0 duplicates, 40 resubmitted after a float-lane conflict
-   escrow credit to merchant paid: median 5029 ms, 95th percentile 6374 ms, slowest 7130 ms
+   all 100 recorded, confirmed and paid out 8.5s after the last switch response
+   aggregator: 101 payouts committed, 0 refused, 101 duplicates, 51 resubmitted after a float-lane conflict
+   escrow credit to merchant paid: median 5588 ms, 95th percentile 7506 ms, slowest 8262 ms
    ledger, by SQL: 100 payouts for 100 distinct RRNs, Rs 9813.98 paid to merchants
    float fell by Rs 9813.98; the 100 payouts total Rs 9813.98
 
-== 5. The stuck payment S179631889901 reaches its reversal window (60s deadline, opens 15s before)
+== 5. The stuck payment S179632567001 reaches its reversal window (60s deadline, opens 15s before)
 watcher is tracking: {"unconfirmed":1,"rule":{"tatSeconds":60,"reverseMarginSeconds":15}}
 reversed on the ledger 46s after the debit, 14s before the deadline; within deadline: true; compensation owed: Rs 0; float advanced: false; requested by NPCIOrgMSP
 payer bank's own record: {"debited":true,"credited":false,"reversed":true,"returned":false,"supplierDebited":false,"supplierCredited":false,"paidOut":false,"amount":250000}
-a payout for it is impossible: payment S179631889901 is REVERSED; a payout needs the escrow credit to be confirmed first
+a payout for it is impossible: payment S179632567001 is REVERSED; a payout needs the escrow credit to be confirmed first
 float unchanged by the reversal: Rs 4989209.62
 
 == 6. The aggregator's settlement cycle releases escrow and repays the float
-cycle CYCLE-1796318899-1: 100 payouts, Rs 10692.42 back to the float, aggregator keeps fee Rs 218.52 + GST Rs 39.24
-cycle CYCLE-1796318899-2: 1 payouts, Rs 97.96 back to the float, aggregator keeps fee Rs 2 + GST Rs 0.36
+cycle CYCLE-1796325670-1: 100 payouts, Rs 10692.65 back to the float, aggregator keeps fee Rs 218.52 + GST Rs 39.24
+cycle CYCLE-1796325670-2: 1 payouts, Rs 97.73 back to the float, aggregator keeps fee Rs 2 + GST Rs 0.36
 float after the cycle: Rs 5000000.00
 float is back to where it started: the advance was a short-term funding cost, not a loss
 
@@ -71,22 +71,20 @@ float is back to where it started: the advance was a short-term funding cost, no
 Ledger payments by status
    status   | payments |  rupees
 ------------+----------+----------
- CONFIRMED  |       83 | 83000.00
  REIMBURSED |      101 | 11050.50
- REVERSED   |        2 |  3500.00
+ REVERSED   |        1 |  2500.00
 
 
 Settlement file against the ledger
  lines_in_file | matched | amount_or_bank_differs | in_file_not_on_ledger | confirmed_on_ledger_not_in_file | in_file_but_unconfirmed_on_ledger
 ---------------+---------+------------------------+-----------------------+---------------------------------+-----------------------------------
-           101 |     101 |                      0 |                     0 |                              83 |                                 0
+           101 |     101 |                      0 |                     0 |                               0 |                                 0
 
 
 Never credited, so correctly absent from the file
-          rrn          |  status  | rupees
------------------------+----------+---------
- CC1796316856394QT7KSH | REVERSED | 1000.00
- S179631889901         | REVERSED | 2500.00
+      rrn      |  status  | rupees
+---------------+----------+---------
+ S179632567001 | REVERSED | 2500.00
 
 
 Merchant payouts and what the aggregator earned
