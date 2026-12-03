@@ -15,6 +15,7 @@ DB=${2:-yugabyte.npci.clearchain.com}
 {
   cat <<'SQL'
 \set QUIET on
+\set ON_ERROR_STOP on
 \pset footer off
 create temp table npci_file (rrn text primary key, bank text, amount bigint);
 copy npci_file from stdin with (format csv, rows_per_transaction 0);
@@ -43,7 +44,8 @@ select
      where l.amount = f.amount and l.bank = f.bank
        and l.status in ('CONFIRMED', 'PAID_OUT', 'REIMBURSED'))                 as matched,
   (select count(*) from npci_file f join ledger l using (rrn)
-     where l.amount <> f.amount or l.bank <> f.bank)                            as amount_or_bank_differs,
+     where l.amount is distinct from f.amount
+        or l.bank is distinct from f.bank)                                      as amount_or_bank_differs,
   (select count(*) from npci_file f left join ledger l using (rrn)
      where l.rrn is null)                                                       as in_file_not_on_ledger,
   (select count(*) from ledger l left join npci_file f using (rrn)
@@ -66,5 +68,22 @@ select count(*) as payouts,
        round(sum((db_value->>'fee')::bigint) / 100.0, 2)            as aggregator_fee,
        round(sum((db_value->>'gst')::bigint) / 100.0, 2)            as gst_on_fee
 from mychannel.settlement where db_value->>'docType' = 'payout';
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM npci_file f
+    LEFT JOIN ledger l USING (rrn)
+    WHERE l.rrn IS NULL
+       OR l.amount IS DISTINCT FROM f.amount
+       OR l.bank IS DISTINCT FROM f.bank
+       OR l.status IS NULL
+       OR l.status NOT IN ('CONFIRMED', 'PAID_OUT', 'REIMBURSED')
+  ) THEN
+    RAISE EXCEPTION 'Settlement file contains rows that are missing, mismatched, or unconfirmed on the ledger';
+  END IF;
+END
+$$;
 SQL
 } | docker exec -i "$DB" bash -c 'bin/ysqlsh -h "$(hostname)" -U yugabyte -v ON_ERROR_STOP=1 -f -'

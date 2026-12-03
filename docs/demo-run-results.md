@@ -149,7 +149,7 @@ Transient fields are not ordinary public transaction arguments. Endorsing peers 
 
 ## Resolved during this fresh execution
 
-- **Reconciliation command portability:** A clean clone exposed that the Pillar 2 script invoked `recon.sh` directly even though the file did not have its executable bit. The script now calls `bash ./recon.sh`, so reconciliation runs consistently from a normal checkout. The updated script passes shell syntax validation, and the Bash-invoked reconciliation completed.
+- **Reconciliation command and failure handling:** A clean clone exposed that the Pillar 2 script invoked `recon.sh` directly even though the file did not have its executable bit. It now invokes the script through Bash and propagates reconciliation failures. Reconciliation also exits unsuccessfully if any settlement-file row is missing, mismatched, or unconfirmed on the ledger. The successful fresh run matched all 101 rows.
 - **Cross-switch duplicate response:** The simulator previously encoded `idempotent` as a JSON string while the switch expected a boolean. The switch could report a second debit as a new success. The simulator now emits a JSON boolean, while the switch accepts both the boolean and legacy string. The fresh Pillar 2 run confirmed the other switch returned `DUPLICATE` with no second debit or settlement record.
 
 ## Demo boundaries
