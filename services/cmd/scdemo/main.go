@@ -285,7 +285,7 @@ func run(bankURL string) error {
 	fmt.Printf("   %s  approved by %s\n", ob3, t1.name)
 
 	say("Section 43B(h) view for this chain, today (goods accepted 12 days ago)")
-	if err := deadlineView(buyer, chain, 0); err != nil {
+	if err := deadlineView(buyer, chain, now); err != nil {
 		return err
 	}
 	say("The same view four days from now, if nothing is paid")
@@ -509,7 +509,7 @@ func run(bankURL string) error {
 	if err := expectRefusal("the buyer releasing the same chain again", third(buyer.submit("ReleasePayment", 0, "", chain, paymentRef+"B"))); err != nil {
 		return err
 	}
-	if err := deadlineView(buyer, chain, 0); err != nil {
+	if err := deadlineView(buyer, chain, now); err != nil {
 		return err
 	}
 	if bankURL == "" {

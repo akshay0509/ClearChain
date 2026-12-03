@@ -39,11 +39,10 @@ import (
 
 const (
 	outSuccess  = "SUCCESS"
-	outDeclined = "DECLINED"        // stopped before any debit
-	outPayer    = "PAYER_FAILED"    // payer bank did not debit
-	outReversed = "FAILED_REVERSED" // non-timeout credit error; payer reversal status recorded
-	outPending  = "PENDING"         // debited, credit unconfirmed: the stuck state
-	outDup      = "DUPLICATE"       // this RRN was already handled by this switch
+	outDeclined = "DECLINED"     // stopped before any debit
+	outPayer    = "PAYER_FAILED" // payer bank did not debit
+	outPending  = "PENDING"      // debited, payee credit not confirmed at response time
+	outDup      = "DUPLICATE"    // this RRN was already handled by this switch
 
 	settlementChaincode = "settlement"
 )
@@ -221,25 +220,27 @@ func (s *paySwitch) pay(ctx context.Context, req payRequest) payResult {
 	res.Debited = true
 	debitedAt := time.Now().Unix()
 	good, timedOut, _ := s.call(ctx, req.PayeeBank, "credit", req)
+	res.Outcome, res.Reason = s.creditOutcome(req, debitedAt, good, timedOut)
+	return s.finish(res, start, decision)
+}
+
+func (s *paySwitch) creditOutcome(req payRequest, debitedAt int64, good, timedOut bool) (string, string) {
 	switch {
 	case good:
-		res.Outcome = outSuccess
 		s.enqueue(req, debitedAt)
+		return outSuccess, ""
 	case timedOut:
 		// Debited, but the payee bank never confirmed. This is the ambiguous
 		// state health-aware routing exists to avoid. It goes on the ledger as
 		// debited-and-unconfirmed, where the deadline watcher will find it.
-		res.Outcome, res.Reason = outPending, "PAYEE_BANK_NO_CONFIRMATION"
 		s.enqueue(req, debitedAt)
+		return outPending, "PAYEE_BANK_NO_CONFIRMATION"
 	default:
-		if reversed, _, _ := s.call(ctx, req.PayerBank, "reverse", req); reversed {
-			res.Outcome, res.Reason = outReversed, "PAYEE_BANK_REJECTED"
-		} else {
-			res.Outcome, res.Reason = outPending, "PAYER_REFUND_PENDING"
-			s.enqueue(req, debitedAt)
-		}
+		// A failed response does not prove that the bank did not apply the
+		// credit. Let the watcher inspect bank state before requesting reversal.
+		s.enqueue(req, debitedAt)
+		return outPending, "PAYEE_BANK_OUTCOME_UNKNOWN"
 	}
-	return s.finish(res, start, decision)
 }
 
 func validRRN(v string) bool { return validID(v, 6) }

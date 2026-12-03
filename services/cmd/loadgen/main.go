@@ -39,7 +39,7 @@ func main() {
 	var mu sync.Mutex
 	second := map[string]int{}
 	total := map[string]int{}
-	stuck := 0 // debited without confirmation
+	pendingAtResponse := 0
 	var wg sync.WaitGroup
 
 	send := func(n int) {
@@ -62,7 +62,7 @@ func main() {
 		second[key]++
 		total[key]++
 		if r.Outcome == "PENDING" {
-			stuck++
+			pendingAtResponse++
 		}
 		mu.Unlock()
 	}
@@ -99,7 +99,7 @@ func main() {
 	wg.Wait()
 	fmt.Printf("\nsent %d payments in %v\n", n, time.Since(start).Round(time.Second))
 	fmt.Printf("totals: %s\n", summary(total))
-	fmt.Printf("debited but unconfirmed (stuck): %d\n", stuck)
+	fmt.Printf("debited but awaiting confirmation at response: %d\n", pendingAtResponse)
 }
 
 func summary(m map[string]int) string {

@@ -132,13 +132,15 @@ The run sent **2,600 payments at 20 per second for 130 seconds**. The committed 
 | Pending without payee confirmation | 43 | The payer-bank simulator recorded a debit status, but Bank B's simulator recorded no credit status. No account balance changed. |
 | Payer bank did not debit | 2 | The payment did not proceed. |
 
+These counts are from the recorded run before the current Pillar 1 lifecycle changes. They are historical output, not a verification of the current script.
+
 **Important:** this demonstrates a committed health flag and pre-debit declines after that flag reaches the switches. It does **not** show that every payment is protected during the time it takes to collect health evidence. The simulator totals show 1,621 Bank A debit records and 11 reversal records, versus 1,567 Bank B credit records. The difference is the 43 `PENDING` payments.
 
 The bank simulator's UPI operations record per-payment status flags; they do not update customer account balances. So these 43 are unmatched debit records in the simulator log, not money transferred to Bank B, escrow, or a merchant. No real money or customer balance moved.
 
-Demo 1 starts the switches with `-settlement=false` to focus on routing. That skips settlement-ledger recording, and the script does not start the deadline watcher. The run therefore leaves those 43 `PENDING` records without a settlement or reversal step. Demo 2 uses separate test payments; it does not resolve these records. A real payment system must reconcile a missing confirmation and, if the credit did not occur, compensate the payer rather than leave the transaction pending indefinitely. This demo does not model that recovery.
+The current Pillar 1 script enables settlement, starts the bank adapter and deadline watcher, and gives this run a unique RRN prefix. It waits for the run's ledger records and reconciliation work to drain. The immediate load-generator response can still be `PENDING`; that means the credit was not yet confirmed at response time, not that it remains unresolved at the end of the demo.
 
-The immediate `FAILED_REVERSED` results are not the same as Demo 2's `REVERSED` ledger status. The former follows a non-timeout credit error and records a simulator reversal; the latter waits for a configured deadline and commits a ledger reversal. In the observed simulator path, injected errors occur before the credit status is recorded. However, the switch maps any non-timeout credit error to `PAYEE_BANK_REJECTED` and immediately requests payer reversal. A production integration must only treat such an error as a definitive rejection if the bank contract guarantees no credit was applied; otherwise it must query/reconcile the RRN before reversing.
+The current switch does not treat a non-timeout payee-credit error as proof that no credit occurred. It records the debited payment as pending; the bank adapter or watcher checks the receiving bank's state and confirms an applied credit or requests a ledger reversal before refunding the payer. These remain simulator status records and do not change customer balances.
 
 ## Demo 2: how merchant settlement is recorded
 
@@ -168,7 +170,7 @@ GST is tax on the fee, not additional aggregator profit. The setup target is an 
 
 The demo turns off the Sponsor Bank simulator during a **Rs 2,500** payment. The payer-bank simulator records a debit status, but no escrow-credit status arrives. The ledger records `DEBITED`; the aggregator's payout request is refused because confirmation is missing. An early reversal request is also refused. The configured deadline is **60 seconds after the recorded debit time**, and the reversal window opens **15 seconds before** that deadline. The watcher commits the ledger reversal **46 seconds after the recorded debit time**, before the deadline, and the payer-bank simulator records a reversal status. This is a ledger and simulator-status correction, not a cash refund; no account balance was changed and no payout record was made.
 
-This is the ledger-based `REVERSED` path. It is different from the immediate `FAILED_REVERSED` response in Demo 1.
+This is the ledger-based `REVERSED` path. The earlier recorded Pillar 1 run used immediate `FAILED_REVERSED` simulator statuses; current Pillar 1 code instead keeps failed payee-credit responses pending until bank-state reconciliation confirms the credit or the watcher commits a reversal.
 
 ### What the settlement-file result proves
 
@@ -202,7 +204,7 @@ The bank entries are simulator status records, not transfers between customer ba
 
 ### The deadline and privacy checks
 
-The demo treats the goods as accepted 12 days earlier. For this demonstration, the micro supplier's 15-day deadline is close (`DUE_SOON`); the small supplier has a written 30-day period. Four days later, the micro obligation is shown as `OVERDUE`. A medium supplier is shown as `NOT_COVERED` by this particular 43B(h) rule. These are outputs of the prototype's configured rules, not a legal or tax-compliance determination.
+The demo treats the goods as accepted 12 days earlier and uses one captured timestamp for both views. The micro supplier has 3 days left (`DUE_SOON`); the small supplier has 18 days left. Four days later, the micro obligation is 1 day overdue and the small supplier has 14 days left. A medium supplier is shown as `NOT_COVERED` by this particular 43B(h) rule. These are outputs of the prototype's configured rules, not a legal or tax-compliance determination.
 
 Amounts and invoice references are private commercial terms. The parties in the collection can read them; the Switch can see that obligations and dates exist, but its query finds no amounts or invoice references.
 
@@ -240,9 +242,9 @@ The first recovery order asks to recover **Rs 50,000** from the Rs 70,000 held a
 - Victim 1: `Rs 50,000 x 60% = Rs 30,000`
 - Victim 2: `Rs 50,000 x 40% = Rs 20,000`
 
-The other Rs 20,000 held at Bank B is released because that order asks to recover only Rs 50,000. A second order recovers the Rs 30,000 traced to Bank A and repays it to Victim 1.
+The unrecovered Rs 20,000 at Bank B remains under hold; it is not released to the account holder. The mule account ends with Rs 25,000, of which Rs 20,000 is still held and Rs 5,000 is usable. A second order recovers the Rs 30,000 traced to Bank A and repays it to Victim 1.
 
-Final result: Victim 1 recovers Rs 60,000 of Rs 60,000; Victim 2 recovers Rs 20,000 of Rs 40,000 and remains short Rs 20,000. The holder's own Rs 25,000 is not treated as victim money. The cited legal provision, case references, and recovery-order reference are inputs to this demo. The software does not establish whether the legal basis applies or verify an underlying court document.
+Final result: Victim 1 recovers Rs 60,000 of Rs 60,000; Victim 2 receives Rs 20,000 of Rs 40,000, with the remaining Rs 20,000 still secured under hold. The holder's own Rs 25,000 is not treated as victim money. The cited legal provision, case references, and recovery-order reference are inputs to this demo. The software does not establish whether the legal basis applies or verify an underlying court document.
 
 Victim and case details are private to the relevant victim bank and Investigator. Bank B's public ledger view can show hold records without exposing the victims' names.
 

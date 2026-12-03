@@ -206,12 +206,13 @@ Start the network, deploy the contracts, and build `./bin` before using the appl
 ### What the demo does
 
 1. Starts the bank simulator, the NPCI hop and two switches. `switch-1` measures banks and proposes flags; `switch-2` only listens.
-2. Sends 20 payments a second from Bank A customers to Bank B merchants.
+2. Sends 20 payments a second from Bank A customers to Bank B accounts.
 3. Makes Bank B's core system degrade (slow responses, 30% of requests never answered).
 4. Waits for the flag. The switch and NPCI each record what they measured; the switch proposes `DEGRADED`; the contract accepts only because NPCI's own measurement agrees.
 5. Shows how long each switch's cache took to pick up the committed flag.
 6. Sends one payment through each switch. Both decline it with `PAYEE_BANK_DEGRADED`, and the payer bank's own record shows it was never debited.
 7. Restores Bank B. After a 30-second cool-down the flag moves to `PROBING` and 1 in 20 payments is let through. Once enough of those succeed for both observers, the flag returns to `HEALTHY`.
+8. Runs settlement and reconciliation for debited payments. The bank adapter confirms observed credits; the watcher checks unconfirmed bank state before reversing. The script waits until this run's pending work is resolved.
 
 ### How it works
 
@@ -256,7 +257,7 @@ Those names and three tiers are only the demo scenario. The contract has no thre
 1. Each party registers itself with its own identity.
 2. The buyer opens the chain. Each supplier registers what it owes the next tier; the tier above approves.
 3. Refused along the way: a supplier opening a chain, a tier registering before it has a place, the buyer registering on a supplier's behalf, passing down more than is owed, the beneficiary approving its own obligation, and approval by anyone but the tier above.
-4. Shows the Section 43B(h) view today and four days later.
+4. Shows the Section 43B(h) view using one captured timestamp: the micro supplier has 3 days left today and is 1 day overdue four days later; the small supplier has 18 days and then 14 days left.
 5. Shows that the Switch org cannot read amounts or invoice references.
 6. The buyer records one release instruction. The ledger calculates Tier-1 Rs 4 lakh, Tier-2 Rs 3.5 lakh and Tier-3 Rs 2.5 lakh, and leaves obligations in `RELEASING`.
 7. The bank simulator records one buyer-bank debit, then the matching supplier-bank credits. Each credited supplier confirms using its registered identity; only after all confirmations does the ledger mark obligations `PAID`.
@@ -282,7 +283,7 @@ Victim 1 (Bank A) pays a mule account at Bank B Rs 60,000; victim 2 (Sponsor Ban
 4. Three holds on exactly the disputed amounts. Bank B marks a Rs 70,000 lien and the account holder can still spend the other Rs 25,000.
 5. A second complaint about the same money is flagged as overlapping, and its hold is refused as a duplicate.
 6. Bank B, which holds the mule account, is refused access to victim 1's details.
-7. A scripted recovery-order reference records Rs 50,000 recovered from the mock mule account, split Rs 30,000 and Rs 20,000 by what each victim lost; each victim's bank simulator records repayment. A second reference records recovery of the Rs 30,000 that moved on. The demo checks required references, not the validity of an underlying court document.
+7. A scripted recovery-order reference records Rs 50,000 recovered from the mock mule account, split Rs 30,000 and Rs 20,000 by what each victim lost; the unrecovered Rs 20,000 remains held. Each victim's bank simulator records repayment. A second reference records recovery of the Rs 30,000 that moved on. The demo checks required references, not the validity of an underlying court document.
 
 ### How it works
 

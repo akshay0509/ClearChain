@@ -54,11 +54,18 @@ func (s *server) acct(bank, hash string) *account {
 }
 
 type acctReq struct {
-	AccountHash string `json:"accountHash"`
-	Amount      int64  `json:"amount"`
-	HoldID      string `json:"holdId"`
-	ToBank      string `json:"toBank"`
-	ToAccount   string `json:"toAccountHash"`
+	AccountHash string       `json:"accountHash"`
+	Amount      int64        `json:"amount"`
+	HoldID      string       `json:"holdId"`
+	ToBank      string       `json:"toBank"`
+	ToAccount   string       `json:"toAccountHash"`
+	HoldChanges []lienChange `json:"holdChanges"`
+}
+
+type lienChange struct {
+	HoldID    string `json:"holdId"`
+	Recovered int64  `json:"recovered"`
+	Remaining int64  `json:"remaining"`
 }
 
 func (s *server) decodeAcct(w http.ResponseWriter, r *http.Request) (string, acctReq, bool) {
@@ -230,8 +237,7 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
 	})
-	// Carry out a court order: take the recovered amount out of the account
-	// and lift every lien on it.
+	// Carry out a court order and retain any amount that was not recovered.
 	mux.HandleFunc("POST /bank/{bank}/recover", func(w http.ResponseWriter, r *http.Request) {
 		bank, req, ok := s.decodeAcct(w, r)
 		if !ok {
@@ -244,13 +250,48 @@ func (s *server) registerAccountRoutes(mux *http.ServeMux) {
 			http.Error(w, "account is not open", http.StatusConflict)
 			return
 		}
-		if req.Amount <= 0 || req.Amount > a.Balance || req.Amount > a.liened() {
+		if req.Amount <= 0 || req.Amount > a.Balance {
 			s.accts.mu.Unlock()
 			http.Error(w, "recovery must be positive and cannot exceed the liened balance", http.StatusConflict)
 			return
 		}
+		if len(req.HoldChanges) == 0 || len(req.HoldChanges) != len(a.Liens) {
+			s.accts.mu.Unlock()
+			http.Error(w, "hold changes must account for every lien on the account", http.StatusConflict)
+			return
+		}
+		seen := make(map[string]bool, len(req.HoldChanges))
+		var recovered int64
+		for _, change := range req.HoldChanges {
+			old, exists := a.Liens[change.HoldID]
+			next, ok := checkedAdd(change.Recovered, change.Remaining)
+			if !validHoldID(change.HoldID) || seen[change.HoldID] || !exists ||
+				change.Recovered < 0 || change.Remaining < 0 || !ok || next != old {
+				s.accts.mu.Unlock()
+				http.Error(w, "hold changes must exactly account for existing lien amounts", http.StatusConflict)
+				return
+			}
+			seen[change.HoldID] = true
+			recovered, ok = checkedAdd(recovered, change.Recovered)
+			if !ok {
+				s.accts.mu.Unlock()
+				http.Error(w, "recovery amount overflows", http.StatusConflict)
+				return
+			}
+		}
+		if recovered != req.Amount {
+			s.accts.mu.Unlock()
+			http.Error(w, "hold changes do not equal the recovered amount", http.StatusConflict)
+			return
+		}
 		a.Balance -= req.Amount
-		a.Liens = map[string]int64{}
+		for _, change := range req.HoldChanges {
+			if change.Remaining == 0 {
+				delete(a.Liens, change.HoldID)
+			} else {
+				a.Liens[change.HoldID] = change.Remaining
+			}
+		}
 		s.accts.mu.Unlock()
 		writeJSON(w, s.acctView(bank, req.AccountHash))
 	})

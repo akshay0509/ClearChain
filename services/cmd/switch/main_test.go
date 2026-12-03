@@ -39,3 +39,24 @@ func TestCallRecognizesIdempotentBankResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedPayeeCreditQueuesBankStateReconciliation(t *testing.T) {
+	records := make(chan settlementRecord, 1)
+	s := &paySwitch{
+		records: records,
+	}
+
+	req := payRequest{RRN: "RRN-000001", Amount: 1000, PayerBank: "BANKA", PayeeBank: "BANKB"}
+	outcome, reason := s.creditOutcome(req, 123, false, false)
+	if outcome != outPending || reason != "PAYEE_BANK_OUTCOME_UNKNOWN" {
+		t.Fatalf("credit outcome = (%q, %q); want pending bank-state reconciliation", outcome, reason)
+	}
+	select {
+	case rec := <-records:
+		if rec.req.RRN != req.RRN || rec.debitedAt != 123 {
+			t.Fatalf("queued record = %+v; want RRN %q and debit time 123", rec, req.RRN)
+		}
+	default:
+		t.Fatal("ambiguous credit was not queued for settlement reconciliation")
+	}
+}

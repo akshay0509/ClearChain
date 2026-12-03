@@ -258,7 +258,7 @@ td:first-child { white-space: nowrap; }
 <p>Run by <span class="file">services/demo-pillar1.sh</span>. Contract: <span class="file">chaincode/healthflag/contract.go</span>, type <code>HealthContract</code>. Endorsement policy: Switch AND NPCI. Private collection <code>healthObservations</code> (members: Switch and NPCI), defined in <span class="file">chaincode/healthflag/collections_config.json</span>.</p>
 <div class="cols">
   <div><h4>Keys on the ledger</h4><p class="mono" style="margin:0">bank:BANKB → Bank<br>flag:BANKB → BankFlag (current)<br>log:BANKB:0000000003 → BankFlag (history)<br><b>private</b> obs:BANKB:SwitchOrgMSP → Observation<br>config → Config (thresholds)</p></div>
-  <div><h4>Programs involved</h4><p style="margin:0"><span class="file">cmd/banksim</span> fake banks · <span class="file">cmd/operator</span> NPCI's hop · <span class="file">cmd/switch</span> two switches · <span class="file">cmd/loadgen</span> payments · <span class="file">cmd/setup</span> registration</p></div>
+  <div><h4>Programs involved</h4><p style="margin:0"><span class="file">cmd/banksim</span> fake banks · <span class="file">cmd/operator</span> NPCI's hop · <span class="file">cmd/switch</span> two switches · <span class="file">cmd/loadgen</span> payments · <span class="file">cmd/bankadapter</span> credit confirmations · <span class="file">cmd/watcher</span> reconciliation and reversal · <span class="file">cmd/setup</span> registration</p></div>
 </div>
 
 <div class="steps">
@@ -282,9 +282,10 @@ td:first-child { white-space: nowrap; }
 
   <div class="step"><div class="body">
     <h5>Payments flow and both sides measure</h5>
-    <p><span class="who">Switch</span> <span class="who">NPCI</span> The load generator sends 20 payments a second to switch-1. For each one the switch checks the payee bank's flag, then asks the payer bank to debit and the payee bank to credit. Both requests pass through NPCI's hop.</p>
+    <p><span class="who">Switch</span> <span class="who">NPCI</span> The load generator sends 20 payments a second from Bank A to Bank B through switch-1. For each one the switch checks the payee bank's flag, then asks the payer bank to debit and the payee bank to credit. Both requests pass through NPCI's hop.</p>
     <div class="chain"><code class="fn">main</code> <span class="file">(cmd/loadgen)</span><span class="arr">→</span><code>POST /pay</code><span class="arr">→</span><code class="fn">paySwitch.pay</code><span class="arr">→</span><code class="fn">paySwitch.admit</code><span class="arr">→</span><code class="fn">paySwitch.call</code> (debit, then credit)<span class="arr">→</span><code class="fn">paySwitch.finish</code></div>
     <p>The switch records each request's time and outcome with <code class="fn">Meter.Record</code> in <span class="file">services/internal/health/health.go</span>. NPCI's hop, <span class="file">cmd/operator/main.go</span>, sits between the switch and the banks and records the same requests with its own meter, independently. The bank simulator answers in <code class="fn">server.handleOp</code>.</p>
+    <p>Every debited payment is recorded on the settlement ledger. The bank adapter confirms observed credits. A failed payee response is treated as ambiguous, not as proof of rejection: the watcher checks the bank's state and confirms an applied credit or requests a ledger reversal before refunding the payer. The script waits for this run's pending payments to clear.</p>
   </div></div>
 
   <div class="step"><div class="body">
@@ -583,7 +584,7 @@ td:first-child { white-space: nowrap; }
     <div class="checks"><span class="label">The contract checks</span><ul>
       <li>Only the bank that received the money records it.</li>
       <li>A first hop must be a payment some complaint cites, from that victim's account.</li>
-      <li>An onward hop must leave the account its parent arrived in. It carries only as much of the victims' money as was still there (<code class="fn cc">Transfer.available</code>: tainted − moved on − held), and adds that to the parent's "moved on".</li></ul></div>
+      <li>An onward hop must leave the account its parent arrived in. It carries only as much of the victims' money as was still there (<code class="fn cc">Transfer.available</code>: tainted − moved on − recovered − held), and adds that to the parent's "moved on".</li></ul></div>
     <p>The trace the demo prints comes from <code class="fn cc">FraudHoldContract.GetTrace</code>, which walks from the cited payments through each transfer's children. The driver formats it in <code class="fn">trace</code>.</p>
   </div></div>
 
@@ -622,12 +623,12 @@ td:first-child { white-space: nowrap; }
 
   <div class="step"><div class="body">
     <h5>Court order and pro-rata recovery</h5>
-    <p><span class="who">Investigator</span> The Investigator records a court order recovering ₹50,000 from the mule account. Bank B's simulated system takes it out and lifts the liens. Each victim's bank credits its customer and confirms on the ledger.</p>
+    <p><span class="who">Investigator</span> The Investigator records a court order recovering ₹50,000 from the mule account. Bank B's simulated system takes out the recovered amount and reduces only the liens covered by that order. The unrecovered ₹20,000 remains held. Each victim's bank credits its customer and confirms on the ledger.</p>
     <div class="chain"><code class="fn cc">FraudHoldContract.OrderDisbursal</code><span class="arr">→</span><code class="fn cc">prorata</code><span class="arr">→</span><code>POST /bank/BANKB/recover</code><span class="arr">→</span><code class="fn cc">FraudHoldContract.ConfirmRepayment</code> (by each victim's bank)</div>
     <div class="checks"><span class="label">Inside OrderDisbursal and ConfirmRepayment</span><ul>
       <li>Only the Investigator orders, endorsed with the holding bank. The order reference is required and each order ID is used once.</li>
       <li><code class="fn cc">prorata</code> shares the recovered amount by what each victim lost, never more than was held for them. If one victim is capped, the rest is shared among the others; leftover paise go to the largest remainders. ₹50,000 by 60:40 gives ₹30,000 and ₹20,000.</li>
-      <li>Everything held but not recovered (₹20,000) is released to the account holder. Every hold on the account becomes DISBURSED.</li>
+      <li>Unrecovered funds (₹20,000) stay held: the order records each hold's recovered and remaining amounts, and the bank simulator updates each lien without releasing the remainder.</li>
       <li><code class="fn cc">ConfirmRepayment</code> accepts only the victim's own bank, once per share. When all shares are confirmed the order is COMPLETE.</li></ul></div>
     <p>A second order recovers the ₹30,000 at Bank A, so victim 1 ends with everything back. <code class="fn cc">FraudHoldContract.GetComplaint</code> and <code class="fn cc">FraudHoldContract.GetOrder</code> produce the final summary.</p>
   </div></div>

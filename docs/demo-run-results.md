@@ -2,6 +2,8 @@
 
 The four scripted scenarios ran on an eight-organization Drunix network. All bank activity and account effects described here were simulated.
 
+**Evidence status:** the numbers below are from the recorded run before the current fixes. Pillar 1 now settles/reconciles its own debited payments, and Pillar 4 now retains unrecovered funds under hold. Those source changes have not been verified by a fresh full-network demo run in this environment; treat the numbers below as historical.
+
 For a step-by-step explanation of the participants, payment terms, and output statuses, see the [Demo Scenarios Explained](demo-scenarios-explained.md) guide.
 
 In Demos 1-3, UPI and supplier-payment endpoints record per-payment status flags; they do not change customer account balances. Merchant payouts and float funding/reimbursement are recorded in the settlement ledger and simulator journal, not as cash movements. Demo 4 uses separate mock-account endpoints that do change local simulated balances. None of these are real bank funds.
@@ -58,7 +60,7 @@ Two complaints traced Rs 60,000 and Rs 40,000 into a mule account. Rs 30,000 had
 
 The contract refused holds without a legal provision or case reference, holds above the eligible traced amount, endorsement by the wrong bank, and an Investigator acting without the holding bank. An overlapping complaint could not place a duplicate hold. Three targeted holds covered Rs 70,000, leaving Rs 25,000 usable in the simulated mule account.
 
-The first recovery order distributed Rs 50,000 proportionally: Rs 30,000 to the first victim and Rs 20,000 to the second. A second order recovered the Rs 30,000 that had moved onward. Both orders reached `COMPLETE`; the second victim's remaining Rs 20,000 loss was not recovered in this scenario. The Bank B peer did not hold either victim's private name.
+In the recorded run, the first recovery order distributed Rs 50,000 proportionally: Rs 30,000 to the first victim and Rs 20,000 to the second. The earlier implementation released the remaining Rs 20,000 instead of keeping it held. The current source retains that amount under hold; a fresh network run is still required to verify the updated mock-account and ledger results. A second order recovers the Rs 30,000 that moved onward. The Bank B peer does not hold either victim's private name.
 
 ## Simulation boundary
 

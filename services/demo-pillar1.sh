@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
 # Pillar 1 demo: a bank degrades, the switch and the network operator agree to
-# flag it, every switch's cache updates, payments fail fast before any debit,
-# and after a cool-down the bank is probed and returned to healthy. When the
-# dashboard is present, the demo then stops switch-1 and proves its automatic
-# selection sends the next payment through switch-2 to the same payee bank.
+# flag it, every switch's cache updates, and payments fail fast before any
+# debit. Debited payments are settled or reconciled by the bank adapter and
+# watcher. After a cool-down, the bank is probed and returned to healthy.
 #
 # Needs the network up with the contracts deployed (tools/deploy-contracts.sh)
 # and the services built into ./bin. Run from the services folder.
 #
-# Settlement is disabled to isolate health-aware routing. demo-pillar2.sh
-# separately demonstrates settlement and deadline reversal with its own test
-# payments; it does not resolve pending outcomes from this run.
 set -u
 cd "$(dirname "$0")"
 mkdir -p logs
 RATE=${RATE:-20}
+TAT=${TAT:-60}
+MARGIN=${MARGIN:-15}
 
 say() { printf '\n\033[1;34m== %s\033[0m\n' "$*"; }
 flag_of() { curl -s "$1/state" | jq -r --arg b "$2" '.flags[] | select(.bankId==$b) | .status'; }
@@ -26,15 +24,36 @@ wait_flag() { # url bank status timeout-seconds
   echo "TIMED OUT waiting for $2 to become $3 at $1" >&2
   return 1
 }
+wait_p1_settlement() { # switch port; wait for this run's ledger and bank work to clear
+  local port=$1 switch_state adapter_state watcher_state pending
+  for _ in $(seq 1 540); do
+    switch_state=$(curl -sf "http://localhost:$port/state" || echo '{}')
+    adapter_state=$(curl -sf http://localhost:9103/state || echo '{}')
+    watcher_state=$(curl -sf http://localhost:9105/state || echo '{}')
+    pending=$(./bin/ledger switch settlement GetPendingPayments 2>/dev/null \
+      | jq --arg p "$P1_PREFIX" '[.[]? | select(.rrn | startswith($p))] | length' 2>/dev/null || echo 1)
+    if [ "$(echo "$switch_state" | jq -r '.settlement.waiting // 1')" = 0 ] \
+      && [ "$(echo "$adapter_state" | jq -r '.waitingToConfirm // 1')" = 0 ] \
+      && [ "$(echo "$watcher_state" | jq -r '.unconfirmed // 1')" = 0 ] \
+      && [ "$(echo "$watcher_state" | jq -r '.payerRefundsPending // 1')" = 0 ] \
+      && [ "$pending" = 0 ]; then
+      echo "all debited payments with prefix $P1_PREFIX are confirmed or reversed; none remain pending"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "DEMO FAILED: settlement or reversal work remains; inspect logs/bankadapter.log and logs/watcher.log." >&2
+  return 1
+}
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
 
 busy_ports=()
-for port in 9100 9101 9102 9110; do
+for port in 9100 9101 9102 9103 9105 9110; do
   if port_open "$port"; then busy_ports+=("$port"); fi
 done
 if [ "${#busy_ports[@]}" -gt 0 ]; then
   echo "DEMO FAILED: required ports are already in use: ${busy_ports[*]}" >&2
-  echo "Stop manually started switches, bank simulator and operator; keep the dashboard running, then retry." >&2
+  echo "Stop manually started switches, bank simulator, operator, bank adapter and watcher; keep the dashboard running, then retry." >&2
   exit 1
 fi
 
@@ -48,15 +67,17 @@ remove_pid() {
 }
 trap cleanup EXIT
 
-say "One-time setup: register the banks"
-./bin/setup || exit 1
+say "One-time setup: register the banks and set the settlement deadline"
+./bin/setup -tat "$TAT" -margin "$MARGIN" || exit 1
 
-say "Starting bank systems, operator hop and two switches"
-./bin/banksim > logs/banksim.log 2>&1 & PIDS+=($!)
+say "Starting bank systems, operator hop, bank adapter, watcher and two switches"
+./bin/banksim -notify http://localhost:9103/credited -healthy-fail-rate 0 > logs/banksim.log 2>&1 & PIDS+=($!)
 sleep 0.5
 ./bin/operator > logs/operator.log 2>&1 & PIDS+=($!)
-./bin/switch -name switch-1 -addr :9100 -settlement=false > logs/switch-1.log 2>&1 & SWITCH1_PID=$!; PIDS+=("$SWITCH1_PID")
-./bin/switch -name switch-2 -addr :9110 -propose=false -settlement=false > logs/switch-2.log 2>&1 & PIDS+=($!)
+./bin/bankadapter > logs/bankadapter.log 2>&1 & PIDS+=($!)
+./bin/watcher > logs/watcher.log 2>&1 & PIDS+=($!)
+./bin/switch -name switch-1 -addr :9100 > logs/switch-1.log 2>&1 & SWITCH1_PID=$!; PIDS+=("$SWITCH1_PID")
+./bin/switch -name switch-2 -addr :9110 -propose=false > logs/switch-2.log 2>&1 & PIDS+=($!)
 wait_http() { # url description
   for _ in $(seq 1 100); do
     curl -sf --max-time 1 "$1" > /dev/null && return 0
@@ -68,6 +89,8 @@ wait_http() { # url description
 wait_http http://localhost:9101/admin/state "bank simulator" || exit 1
 wait_http http://localhost:9100/state "switch-1" || exit 1
 wait_http http://localhost:9110/state "switch-2" || exit 1
+wait_http http://localhost:9103/state "bank adapter" || exit 1
+wait_http http://localhost:9105/state "watcher" || exit 1
 for _ in $(seq 1 50); do port_open 9102 && break; sleep 0.2; done
 if ! port_open 9102; then
   echo "DEMO FAILED: network operator did not listen on port 9102; inspect logs/operator.log." >&2
@@ -80,8 +103,10 @@ if [ "$(flag_of http://localhost:9100 BANKB)" != "HEALTHY" ] || [ "$(flag_of htt
   exit 1
 fi
 
-say "Sending $RATE payments/second from BANKA customers to BANKB merchants"
-./bin/loadgen -rate "$RATE" -duration 130s > logs/loadgen.log 2>&1 & LOADGEN=$!
+say "Sending $RATE payments/second from BANKA customers to BANKB accounts"
+RUN=$(date +%s%N)
+P1_PREFIX="P1${RUN}"
+./bin/loadgen -rate "$RATE" -duration 130s -prefix "$P1_PREFIX" > logs/loadgen.log 2>&1 & LOADGEN=$!
 PIDS+=("$LOADGEN")
 sleep 10
 tail -n 3 logs/loadgen.log
@@ -148,6 +173,9 @@ curl -s localhost:9100/state | jq -c '{outcomes, reasons}'
 say "What the banks actually did"
 curl -s localhost:9101/admin/state | jq -c '.[]'
 
+say "Reconciling every debited payment in this run"
+wait_p1_settlement 9100 || exit 1
+
 if curl -sf --max-time 2 http://localhost:8080/api/orgs > /dev/null; then
   say "Automatic switch failover (the payee bank stays BANKB)"
   kill "$SWITCH1_PID" 2>/dev/null || true
@@ -161,7 +189,7 @@ if curl -sf --max-time 2 http://localhost:8080/api/orgs > /dev/null; then
     echo "DEMO FAILED: switch-1 did not stop for the failover check" >&2
     exit 1
   fi
-  AUTO_RRN="AUTO$(date +%s)"
+  AUTO_RRN="${P1_PREFIX}AUTO"
   AUTO_RESULT=$(curl -sf --max-time 10 -X POST http://localhost:8080/api/pay \
     -H 'Content-Type: application/json' \
     -d "{\"rrn\":\"$AUTO_RRN\",\"payerBank\":\"BANKA\",\"payeeBank\":\"BANKB\",\"amount\":25000,\"switch\":-1}") || {
@@ -178,6 +206,7 @@ if curl -sf --max-time 2 http://localhost:8080/api/orgs > /dev/null; then
     exit 1
   }
   echo "The request used switch-2; BANKB remained the fixed payee bank."
+  wait_p1_settlement 9110 || exit 1
 else
   echo "Dashboard is not running; automatic switch failover is available in the dashboard demo."
 fi

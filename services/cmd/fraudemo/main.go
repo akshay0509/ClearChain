@@ -43,6 +43,12 @@ type actor struct {
 	c    *client.Contract
 }
 
+type holdDisposition struct {
+	HoldID    string `json:"holdId"`
+	Recovered int64  `json:"recovered"`
+	Remaining int64  `json:"remaining"`
+}
+
 var banksURL string
 
 func say(format string, a ...any) { fmt.Printf("\n== "+format+"\n", a...) }
@@ -426,9 +432,11 @@ func run() error {
 		return fmt.Errorf("order: %w", err)
 	}
 	var ord struct {
-		TotalHeld         int64 `json:"totalHeld"`
-		Recovered         int64 `json:"recovered"`
-		ReleasedToAccount int64 `json:"releasedToAccount"`
+		TotalHeld         int64             `json:"totalHeld"`
+		Recovered         int64             `json:"recovered"`
+		ReleasedToAccount int64             `json:"releasedToAccount"`
+		RemainingHeld     int64             `json:"remainingHeld"`
+		HoldDispositions  []holdDisposition `json:"holdDispositions"`
 		Shares            []struct {
 			ComplaintID string `json:"complaintId"`
 			VictimBank  string `json:"victimBank"`
@@ -441,17 +449,26 @@ func run() error {
 	if err := json.Unmarshal(raw, &ord); err != nil {
 		return err
 	}
-	fmt.Printf("   held %s, recovered %s, %s released back to the account holder\n", rupees(ord.TotalHeld), rupees(ord.Recovered), rupees(ord.ReleasedToAccount))
+	fmt.Printf("   held %s, recovered %s, remains held %s\n", rupees(ord.TotalHeld), rupees(ord.Recovered), rupees(ord.RemainingHeld))
 	fmt.Printf("   %-22s %-12s %12s %12s %12s\n", "complaint", "victim bank", "lost", "held here", "share")
 	var sum int64
 	for _, s := range ord.Shares {
 		fmt.Printf("   %-22s %-12s %12s %12s %12s\n", s.ComplaintID, s.VictimBank, rupees(s.AmountLost), rupees(s.HeldHere), rupees(s.Amount))
 		sum += s.Amount
 	}
-	if sum != ord.Recovered || len(ord.Shares) != 2 || ord.Shares[0].Amount != 3_000_000 || ord.Shares[1].Amount != 2_000_000 {
+	var recoveredHolds, remainingHolds int64
+	for _, h := range ord.HoldDispositions {
+		recoveredHolds += h.Recovered
+		remainingHolds += h.Remaining
+	}
+	if sum != ord.Recovered || recoveredHolds != ord.Recovered || remainingHolds != ord.RemainingHeld ||
+		ord.ReleasedToAccount != 0 || len(ord.Shares) != 2 ||
+		ord.Shares[0].Amount != 3_000_000 || ord.Shares[1].Amount != 2_000_000 {
 		return fmt.Errorf("unexpected split: %s", raw)
 	}
-	if _, code, err := bank("/bank/BANKB/recover", map[string]any{"accountHash": mule, "amount": ord.Recovered}); err != nil || code != 200 {
+	if _, code, err := bank("/bank/BANKB/recover", map[string]any{
+		"accountHash": mule, "amount": ord.Recovered, "holdChanges": ord.HoldDispositions,
+	}); err != nil || code != 200 {
 		return fmt.Errorf("Bank B could not carry out the recovery: %v %d", err, code)
 	}
 	victimAcct := map[string]string{cmp1: victim1, cmp2: victim2}
@@ -468,10 +485,20 @@ func run() error {
 
 	say("A second order recovers what moved on to Bank A")
 	ord2 := "ORD-" + run + "-2"
-	if _, err := inv.submit(with("BANKA"), "", "OrderDisbursal", ord2, "BANKA", second, "3000000", "CRT-"+run+"-78"); err != nil {
+	order2Raw, err := inv.submit(with("BANKA"), "", "OrderDisbursal", ord2, "BANKA", second, "3000000", "CRT-"+run+"-78")
+	if err != nil {
 		return fmt.Errorf("order 2: %w", err)
 	}
-	if _, _, err := bank("/bank/BANKA/recover", map[string]any{"accountHash": second, "amount": 3_000_000}); err != nil {
+	var order2 struct {
+		Recovered        int64             `json:"recovered"`
+		HoldDispositions []holdDisposition `json:"holdDispositions"`
+	}
+	if err := json.Unmarshal(order2Raw, &order2); err != nil {
+		return fmt.Errorf("decode order 2: %w", err)
+	}
+	if _, _, err := bank("/bank/BANKA/recover", map[string]any{
+		"accountHash": second, "amount": order2.Recovered, "holdChanges": order2.HoldDispositions,
+	}); err != nil {
 		return err
 	}
 	if _, _, err := bank("/bank/BANKA/deposit", map[string]any{"accountHash": victim1, "amount": 3_000_000}); err != nil {

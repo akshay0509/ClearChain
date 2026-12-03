@@ -110,10 +110,11 @@ type Transfer struct {
 	ToBank          string `json:"toBank"`
 	ToAccountHash   string `json:"toAccountHash"`
 	Amount          int64  `json:"amount"`
-	// Tainted is how much of Amount is victims' money. MovedOn is how much of
-	// that has since left for another account, and Held how much is under hold.
+	// Tainted is how much of Amount is victims' money. MovedOn tracks onward
+	// transfers, Recovered tracks funds repaid, and Held tracks active holds.
 	Tainted    int64    `json:"tainted"`
 	MovedOn    int64    `json:"movedOn"`
+	Recovered  int64    `json:"recovered"`
 	Held       int64    `json:"held"`
 	Children   []string `json:"children"`
 	HoldIDs    []string `json:"holdIds"`
@@ -121,7 +122,7 @@ type Transfer struct {
 	TxID       string   `json:"txId"`
 }
 
-func (t *Transfer) available() int64 { return t.Tainted - t.MovedOn - t.Held }
+func (t *Transfer) available() int64 { return t.Tainted - t.MovedOn - t.Recovered - t.Held }
 
 type Hold struct {
 	DocType        string `json:"docType"`
@@ -156,6 +157,14 @@ type Share struct {
 	RepaidAt    int64  `json:"repaidAt"`
 }
 
+type HoldDisposition struct {
+	HoldID      string `json:"holdId"`
+	ComplaintID string `json:"complaintId"`
+	HeldBefore  int64  `json:"heldBefore"`
+	Recovered   int64  `json:"recovered"`
+	Remaining   int64  `json:"remaining"`
+}
+
 // Order is a court-ordered recovery from one account and how it was shared out.
 type Order struct {
 	DocType     string `json:"docType"`
@@ -165,13 +174,15 @@ type Order struct {
 	OrderRef    string `json:"orderRef"`
 	TotalHeld   int64  `json:"totalHeld"`
 	Recovered   int64  `json:"recovered"`
-	// ReleasedToAccount is what was held but not recovered; it is freed.
-	ReleasedToAccount int64   `json:"releasedToAccount"`
-	Shares            []Share `json:"shares"`
-	Status            string  `json:"status"`
-	OrderedAt         int64   `json:"orderedAt"`
-	CompletedAt       int64   `json:"completedAt"`
-	TxID              string  `json:"txId"`
+	// ReleasedToAccount is retained for compatibility; unrecovered funds remain held.
+	ReleasedToAccount int64             `json:"releasedToAccount"`
+	RemainingHeld     int64             `json:"remainingHeld"`
+	Shares            []Share           `json:"shares"`
+	HoldDispositions  []HoldDisposition `json:"holdDispositions"`
+	Status            string            `json:"status"`
+	OrderedAt         int64             `json:"orderedAt"`
+	CompletedAt       int64             `json:"completedAt"`
+	TxID              string            `json:"txId"`
 }
 
 type TraceRow struct {
@@ -184,6 +195,7 @@ type TraceRow struct {
 	Amount          int64    `json:"amount"`
 	Tainted         int64    `json:"tainted"`
 	MovedOn         int64    `json:"movedOn"`
+	Recovered       int64    `json:"recovered"`
 	Held            int64    `json:"held"`
 	AvailableToHold int64    `json:"availableToHold"`
 	HoldIDs         []string `json:"holdIds"`
@@ -815,9 +827,8 @@ func (c *FraudHoldContract) ReleaseHold(ctx contractapi.TransactionContextInterf
 
 // OrderDisbursal records a court order to recover money from one account. The
 // amount recovered is shared among the victims with holds on that account in
-// proportion to what each lost, never more than was held for them. Whatever
-// was held but not recovered is freed. Investigator only, endorsed with the
-// holding bank.
+// proportion to what each lost, never more than was held for them. Any
+// unrecovered amount remains held. Investigator only, endorsed with the holding bank.
 func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInterface, orderID string, bankID string, accountHash string, recoveredAmount int64, orderRef string) (*Order, error) {
 	msp, err := callerMSP(ctx)
 	if err != nil {
@@ -866,6 +877,7 @@ func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInt
 		heldFor[h.ComplaintID] += h.Amount
 		total += h.Amount
 	}
+	sort.Slice(active, func(i, j int) bool { return active[i].HoldID < active[j].HoldID })
 	if len(active) == 0 {
 		return nil, fmt.Errorf("there is no active hold on that account at %s", bankID)
 	}
@@ -888,16 +900,24 @@ func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInt
 		claims[i] = claim{weight: comp.AmountLost, cap: heldFor[id]}
 	}
 	amounts := prorata(recoveredAmount, claims)
+	recoveryLeft := make(map[string]int64, len(ids))
+	for i, id := range ids {
+		recoveryLeft[id] = amounts[i]
+	}
 
 	order := Order{DocType: "order", OrderID: orderID, BankID: bankID, AccountHash: accountHash, OrderRef: orderRef,
-		TotalHeld: total, Recovered: recoveredAmount, ReleasedToAccount: total - recoveredAmount,
-		Shares: []Share{}, Status: OrderPending, OrderedAt: now, TxID: ctx.GetStub().GetTxID()}
+		TotalHeld: total, Recovered: recoveredAmount, RemainingHeld: total - recoveredAmount,
+		Shares: []Share{}, HoldDispositions: []HoldDisposition{},
+		Status: OrderPending, OrderedAt: now, TxID: ctx.GetStub().GetTxID()}
 	var sum int64
 	for i, comp := range comps {
 		order.Shares = append(order.Shares, Share{ComplaintID: comp.ComplaintID, VictimBank: comp.VictimBank,
 			AmountLost: comp.AmountLost, HeldHere: heldFor[comp.ComplaintID], Amount: amounts[i]})
 		sum += amounts[i]
-		comp.Held -= heldFor[comp.ComplaintID]
+		if comp.Held < amounts[i] {
+			return nil, fmt.Errorf("complaint %s has less held than the ordered recovery", comp.ComplaintID)
+		}
+		comp.Held -= amounts[i]
 		comp.PendingRecovery += amounts[i]
 		if err := putJSON(ctx, prefixComplaint+comp.ComplaintID, comp); err != nil {
 			return nil, err
@@ -911,6 +931,20 @@ func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInt
 	transfers := map[string]*Transfer{}
 	var touched []string
 	for _, h := range active {
+		heldBefore := h.Amount
+		recoveredFromHold := recoveryLeft[h.ComplaintID]
+		if recoveredFromHold > heldBefore {
+			recoveredFromHold = heldBefore
+		}
+		remaining := heldBefore - recoveredFromHold
+		recoveryLeft[h.ComplaintID] -= recoveredFromHold
+		order.HoldDispositions = append(order.HoldDispositions, HoldDisposition{
+			HoldID: h.HoldID, ComplaintID: h.ComplaintID, HeldBefore: heldBefore,
+			Recovered: recoveredFromHold, Remaining: remaining,
+		})
+		if recoveredFromHold == 0 {
+			continue
+		}
 		tr := transfers[h.RRN]
 		if tr == nil {
 			tr, err = load[Transfer](ctx, prefixTransfer+h.RRN, "transfer "+h.RRN)
@@ -920,12 +954,27 @@ func (c *FraudHoldContract) OrderDisbursal(ctx contractapi.TransactionContextInt
 			transfers[h.RRN] = tr
 			touched = append(touched, h.RRN)
 		}
-		// The held money has left the account, recovered or freed: nothing of it remains to hold.
-		tr.Held -= h.Amount
-		tr.MovedOn += h.Amount
-		h.Status, h.ClosedAt, h.ClosedReason, h.OrderID = HoldDisbursed, now, "court order "+orderRef, orderID
+		if tr.Held < recoveredFromHold {
+			return nil, fmt.Errorf("transfer %s has less held than the ordered recovery", h.RRN)
+		}
+		tr.Held -= recoveredFromHold
+		maxInt64 := int64(^uint64(0) >> 1)
+		if tr.Recovered > maxInt64-recoveredFromHold {
+			return nil, fmt.Errorf("transfer %s recovered amount overflows", h.RRN)
+		}
+		tr.Recovered += recoveredFromHold
+		h.Amount = remaining
+		h.TxID = ctx.GetStub().GetTxID()
+		if remaining == 0 {
+			h.Status, h.ClosedAt, h.ClosedReason, h.OrderID = HoldDisbursed, now, "court order "+orderRef, orderID
+		}
 		if err := putJSON(ctx, prefixHold+h.HoldID, h); err != nil {
 			return nil, err
+		}
+	}
+	for complaintID, remaining := range recoveryLeft {
+		if remaining != 0 {
+			return nil, fmt.Errorf("recovery allocation for complaint %s was not fully assigned to its holds", complaintID)
 		}
 	}
 	for _, rrn := range touched {
@@ -1046,7 +1095,8 @@ func (c *FraudHoldContract) GetTrace(ctx contractapi.TransactionContextInterface
 		}
 		rows = append(rows, &TraceRow{Depth: depth, RRN: tr.RRN, ParentRRN: tr.ParentRRN, FromBank: tr.FromBank,
 			ToBank: tr.ToBank, ToAccountHash: tr.ToAccountHash, Amount: tr.Amount, Tainted: tr.Tainted,
-			MovedOn: tr.MovedOn, Held: tr.Held, AvailableToHold: tr.available(), HoldIDs: tr.HoldIDs})
+			MovedOn: tr.MovedOn, Recovered: tr.Recovered, Held: tr.Held,
+			AvailableToHold: tr.available(), HoldIDs: tr.HoldIDs})
 		for _, child := range tr.Children {
 			if err := walk(child, depth+1); err != nil {
 				return err

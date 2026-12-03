@@ -5,12 +5,19 @@
 # YugabyteDB: schema = channel, table = chaincode, one JSON document per key.
 # So reconciliation is a join, not a file-matching job.
 #
-#   ./recon.sh logs/npci-settlement.csv [database container]
+#   ./recon.sh logs/npci-settlement.csv [database container] [Pillar-2 run ID]
 #
 # The settlement file has one line per credit a bank confirmed: rrn,bank,amount
 set -eu
 FILE=${1:?usage: recon.sh <settlement-file.csv> [database container]}
 DB=${2:-yugabyte.npci.clearchain.com}
+RUN=${3:-}
+case "$RUN" in
+  *[!0-9]*)
+    echo "run ID must contain only digits" >&2
+    exit 2
+    ;;
+esac
 
 {
   cat <<'SQL'
@@ -23,13 +30,23 @@ SQL
   sort -u -t, -k1,1 "$FILE"
   cat <<'SQL'
 \.
+\set run ''
+SQL
+  if [ -n "$RUN" ]; then
+    printf "\\set run '%s'\n" "$RUN"
+  fi
+  cat <<'SQL'
 create temp view ledger as
   select db_value->>'rrn'               as rrn,
          db_value->>'payeeBank'         as bank,
          (db_value->>'amount')::bigint  as amount,
          db_value->>'status'            as status
   from mychannel.settlement
-  where db_value->>'docType' = 'payment';
+  where db_value->>'docType' = 'payment'
+    and (:'run' = ''
+      or db_value->>'rrn' like 'M' || :'run' || '%'
+      or db_value->>'rrn' like 'S' || :'run' || '%'
+      or db_value->>'rrn' like 'B' || :'run' || '%');
 
 \echo
 \echo Ledger payments by status
@@ -67,7 +84,14 @@ select count(*) as payouts,
        round(sum((db_value->>'merchantAmount')::bigint) / 100.0, 2) as paid_to_merchants,
        round(sum((db_value->>'fee')::bigint) / 100.0, 2)            as aggregator_fee,
        round(sum((db_value->>'gst')::bigint) / 100.0, 2)            as gst_on_fee
-from mychannel.settlement where db_value->>'docType' = 'payout';
+from mychannel.settlement
+where db_value->>'docType' = 'payout'
+  and (:'run' = ''
+    or db_value->>'rrn' like 'M' || :'run' || '%'
+    or db_value->>'rrn' like 'S' || :'run' || '%'
+    or db_value->>'rrn' like 'B' || :'run' || '%');
+SQL
+  cat <<'SQL'
 
 DO $$
 BEGIN

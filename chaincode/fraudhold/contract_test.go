@@ -352,7 +352,8 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 	// Rs 70,000 is held but only Rs 50,000 is recovered: split 60:40 by what each lost.
 	o, err := order(InvestigatorMSP, bankB, "ORD-1", 5_000_000, "CRT-2026-77")
 	w.must(err)
-	if o.TotalHeld != 7_000_000 || o.ReleasedToAccount != 2_000_000 || len(o.Shares) != 2 {
+	if o.TotalHeld != 7_000_000 || o.ReleasedToAccount != 0 || o.RemainingHeld != 2_000_000 ||
+		len(o.Shares) != 2 || len(o.HoldDispositions) != 3 {
 		t.Fatalf("unexpected order: %+v", o)
 	}
 	if o.Shares[0].ComplaintID != "CMP-1" || o.Shares[0].Amount != 3_000_000 || o.Shares[1].Amount != 2_000_000 {
@@ -360,10 +361,13 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 	}
 	_, err = order(InvestigatorMSP, bankB, "ORD-1", 5_000_000, "CRT-2026-77")
 	w.wantErr(err, "duplicate: order ORD-1")
-	_, err = order(InvestigatorMSP, bankB, "ORD-2", 1, "CRT-2026-78")
-	w.wantErr(err, "no active hold")
+	_, err = order(InvestigatorMSP, bankB, "ORD-2", 2_000_001, "CRT-2026-78")
+	w.wantErr(err, "between Rs 0.01 and the Rs 20000.00 held")
 	if c := w.complaint("CMP-1"); c.PendingRecovery != 3_000_000 {
 		t.Fatalf("the unconfirmed repayment must reserve its claim amount, got %+v", c)
+	}
+	if c := w.complaint("CMP-2"); c.Held != 2_000_000 {
+		t.Fatalf("unrecovered funds must remain held for CMP-2: %+v", c)
 	}
 	w.wantErr(w.hold(InvestigatorMSP, bankA, "HOLD-PENDING", "CMP-1", "RRN-ONWARD", 4_000_000,
 		"BNSS-106", "NCRP-2026-0001"), "only Rs 30000.00 of the victims' money from RRN-ONWARD is still in that account")
@@ -374,22 +378,37 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 		tr, err = load[Transfer](ctx, prefixTransfer+"RRN-V1-PAY", "transfer")
 		return
 	}))
-	if tr.Held != 0 || tr.available() != 0 {
+	if tr.Held != 0 || tr.Recovered != 3_000_000 || tr.MovedOn != 3_000_000 || tr.available() != 0 {
 		t.Fatalf("transfer should have nothing held or holdable: %+v", tr)
+	}
+	w.must(w.tx(InvestigatorMSP, InvestigatorMSP, "", func(ctx *fakeCtx) (err error) {
+		tr, err = load[Transfer](ctx, prefixTransfer+"RRN-V2-PAY", "transfer")
+		return
+	}))
+	if tr.Held != 2_000_000 || tr.Recovered != 2_000_000 || tr.available() != 0 {
+		t.Fatalf("the unrecovered victim-2 funds should remain held: %+v", tr)
+	}
+	var retained *Hold
+	w.must(w.tx(InvestigatorMSP, InvestigatorMSP, "", func(ctx *fakeCtx) (err error) {
+		retained, err = load[Hold](ctx, prefixHold+"HOLD-2", "hold HOLD-2")
+		return
+	}))
+	if retained.Status != HoldActive || retained.Amount != 2_000_000 {
+		t.Fatalf("the unrecovered portion of HOLD-2 must remain active: %+v", retained)
 	}
 
 	// Each victim's own bank confirms it has repaid them.
-	confirm := func(caller, complaint string) (*Order, error) {
+	confirm := func(caller, orderID, complaint string) (*Order, error) {
 		var o *Order
 		err := w.tx(caller, bankB, "", func(ctx *fakeCtx) (err error) {
-			o, err = w.cc.ConfirmRepayment(ctx, "ORD-1", complaint)
+			o, err = w.cc.ConfirmRepayment(ctx, orderID, complaint)
 			return
 		})
 		return o, err
 	}
-	_, err = confirm(bankB, "CMP-1")
+	_, err = confirm(bankB, "ORD-1", "CMP-1")
 	w.wantErr(err, "only the victim's bank")
-	o, err = confirm(bankA, "CMP-1")
+	o, err = confirm(bankA, "ORD-1", "CMP-1")
 	w.must(err)
 	if o.Status != OrderPending {
 		t.Fatalf("order should wait for the second victim's bank, got %s", o.Status)
@@ -397,15 +416,28 @@ func TestProRataRecoveryAndRepayment(t *testing.T) {
 	if c := w.complaint("CMP-1"); c.PendingRecovery != 0 || c.Recovered != 3_000_000 {
 		t.Fatalf("confirmation must move the amount from pending to recovered: %+v", c)
 	}
-	_, err = confirm(bankA, "CMP-1")
+	_, err = confirm(bankA, "ORD-1", "CMP-1")
 	w.wantErr(err, "duplicate: repayment")
-	o, err = confirm(sponsor, "CMP-2")
+	o, err = confirm(sponsor, "ORD-1", "CMP-2")
 	w.must(err)
 	if o.Status != OrderComplete {
 		t.Fatalf("order should be complete, got %s", o.Status)
 	}
 	if c := w.complaint("CMP-1"); c.Recovered != 3_000_000 || c.Held != 0 {
 		t.Fatalf("CMP-1 should show Rs 30,000 recovered and nothing held: %+v", c)
+	}
+	o, err = order(InvestigatorMSP, bankB, "ORD-2", 2_000_000, "CRT-2026-78")
+	w.must(err)
+	if o.RemainingHeld != 0 || len(o.Shares) != 1 || o.Shares[0].ComplaintID != "CMP-2" || o.Shares[0].Amount != 2_000_000 {
+		t.Fatalf("second order should recover the retained CMP-2 hold: %+v", o)
+	}
+	o, err = confirm(sponsor, "ORD-2", "CMP-2")
+	w.must(err)
+	if o.Status != OrderComplete {
+		t.Fatalf("second order should complete after Sponsor Bank confirms: %+v", o)
+	}
+	if c := w.complaint("CMP-2"); c.Recovered != 4_000_000 || c.Held != 0 {
+		t.Fatalf("second order should recover the retained Rs 20,000: %+v", c)
 	}
 	// Victim 1 can still recover the Rs 30,000 that moved on to Bank A.
 	w.must(w.hold(InvestigatorMSP, bankA, "HOLD-9", "CMP-1", "RRN-ONWARD", 3_000_000, "BNSS-106", "NCRP-2026-0001"))

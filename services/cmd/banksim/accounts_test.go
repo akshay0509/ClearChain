@@ -81,3 +81,64 @@ func TestAccountOpeningIsNotRepeatable(t *testing.T) {
 		t.Fatalf("second open: status %d; want conflict: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAccountRecoveryRetainsUnrecoveredLiens(t *testing.T) {
+	s, mux := accountTestServer()
+	if rec := accountRequest(t, mux, http.MethodPost, "/bank/BANKA/account",
+		map[string]any{"accountHash": accountHashTest, "amount": 1000}); rec.Code != http.StatusOK {
+		t.Fatalf("open account: status %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, lien := range []struct {
+		id     string
+		amount int64
+	}{{"HOLD-1", 300}, {"HOLD-2", 400}} {
+		rec := accountRequest(t, mux, http.MethodPost, "/bank/BANKA/lien",
+			map[string]any{"accountHash": accountHashTest, "holdId": lien.id, "amount": lien.amount})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("place %s: status %d: %s", lien.id, rec.Code, rec.Body.String())
+		}
+	}
+
+	changes := []map[string]any{
+		{"holdId": "HOLD-1", "recovered": 300, "remaining": 0},
+		{"holdId": "HOLD-2", "recovered": 200, "remaining": 199},
+	}
+	rec := accountRequest(t, mux, http.MethodPost, "/bank/BANKA/recover",
+		map[string]any{"accountHash": accountHashTest, "amount": 300, "holdChanges": changes[:1]})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("omitted lien: status %d; want conflict: %s", rec.Code, rec.Body.String())
+	}
+	rec = accountRequest(t, mux, http.MethodPost, "/bank/BANKA/recover",
+		map[string]any{"accountHash": accountHashTest, "amount": 500, "holdChanges": changes})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("inconsistent hold changes: status %d; want conflict: %s", rec.Code, rec.Body.String())
+	}
+
+	changes[1]["remaining"] = 200
+	rec = accountRequest(t, mux, http.MethodPost, "/bank/BANKA/recover",
+		map[string]any{"accountHash": accountHashTest, "amount": 500, "holdChanges": changes})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial recovery: status %d: %s", rec.Code, rec.Body.String())
+	}
+
+	a := s.acct("BANKA", accountHashTest)
+	s.accts.mu.Lock()
+	if a.Balance != 500 || a.Liens["HOLD-1"] != 0 || a.Liens["HOLD-2"] != 200 || a.usable() != 300 {
+		s.accts.mu.Unlock()
+		t.Fatalf("recovered account = balance %d, liens %v, usable %d; want 500, HOLD-2=200, 300",
+			a.Balance, a.Liens, a.usable())
+	}
+	s.accts.mu.Unlock()
+	rec = accountRequest(t, mux, http.MethodPost, "/bank/BANKA/recover",
+		map[string]any{"accountHash": accountHashTest, "amount": 200,
+			"holdChanges": []map[string]any{{"holdId": "HOLD-2", "recovered": 200, "remaining": 0}}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recovery of retained lien: status %d: %s", rec.Code, rec.Body.String())
+	}
+	s.accts.mu.Lock()
+	defer s.accts.mu.Unlock()
+	if a.Balance != 300 || a.liened() != 0 || a.usable() != 300 {
+		t.Fatalf("final account = balance %d, liens %v, usable %d; want 300, none, 300",
+			a.Balance, a.Liens, a.usable())
+	}
+}
