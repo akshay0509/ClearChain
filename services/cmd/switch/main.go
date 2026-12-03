@@ -41,7 +41,7 @@ const (
 	outSuccess  = "SUCCESS"
 	outDeclined = "DECLINED"        // stopped before any debit
 	outPayer    = "PAYER_FAILED"    // payer bank did not debit
-	outReversed = "FAILED_REVERSED" // debited, credit refused, debit reversed
+	outReversed = "FAILED_REVERSED" // non-timeout credit error; payer reversal status recorded
 	outPending  = "PENDING"         // debited, credit unconfirmed: the stuck state
 	outDup      = "DUPLICATE"       // this RRN was already handled by this switch
 

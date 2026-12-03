@@ -17,6 +17,8 @@ The local network uses one channel, `mychannel`, and a Raft ordering service. It
 | KeyDB | Provides peer-side transient-data storage as configured by the network. |
 | Bank simulator | Models debits, credits, account balances, outages, and liens for the demos. It is not a real bank core. |
 
+The simulator has separate payment-status and account-balance behavior. UPI and supplier debit/credit operations record per-payment flags and amounts but do not change customer balances; merchant payout records and the settlement float are ledger/simulator bookkeeping. The fraud demo's account, transfer, lien, recovery, and deposit endpoints do change local mock balances. None of these operations connect to real bank accounts.
+
 Drunix keeps proposal/endorsement and block-commit responsibilities separate in this topology. In [`fabric.go`](../services/internal/fabric/fabric.go), `Connect` targets an organization's Lite Peer; `ConnectCommitter` targets its Committing Peer for event subscriptions. The orderer block-cut setting used by this network is `ORDERER_GENERAL_DRUNIX_BLOCKCUTTIME=0.5`.
 
 ## Transaction lifecycle

@@ -8,8 +8,9 @@
 # Needs the network up with the contracts deployed (tools/deploy-contracts.sh)
 # and the services built into ./bin. Run from the services folder.
 #
-# The switches run with -settlement=false here so this demo shows routing on
-# its own; demo-pillar2.sh covers what happens to each payment afterwards.
+# Settlement is disabled to isolate health-aware routing. demo-pillar2.sh
+# separately demonstrates settlement and deadline reversal with its own test
+# payments; it does not resolve pending outcomes from this run.
 set -u
 cd "$(dirname "$0")"
 mkdir -p logs

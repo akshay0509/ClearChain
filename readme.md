@@ -40,6 +40,7 @@ services/
   recon.sh                   SQL reconciliation of the operator's settlement file against the ledger
 docs/
   technical-explanation.md   Architecture and transaction lifecycle, including validation and commit
+  demo-scenarios-explained.md  Plain-language explanation of participants, money flows, and outputs
   demo-run-results.md        Outcomes from the four scripted demos
   raju-demo-guide.md         Presentation narrative and proposal context
   code-walkthrough.html      Source-oriented walkthrough of the application flows
@@ -281,7 +282,7 @@ Victim 1 (Bank A) pays a mule account at Bank B Rs 60,000; victim 2 (Sponsor Ban
 4. Three holds on exactly the disputed amounts. Bank B marks a Rs 70,000 lien and the account holder can still spend the other Rs 25,000.
 5. A second complaint about the same money is flagged as overlapping, and its hold is refused as a duplicate.
 6. Bank B, which holds the mule account, is refused access to victim 1's details.
-7. A court order recovers Rs 50,000 from the mule account, split Rs 30,000 and Rs 20,000 by what each victim lost; each victim's bank confirms repayment. A second order recovers the Rs 30,000 that moved on.
+7. A scripted recovery-order reference records Rs 50,000 recovered from the mock mule account, split Rs 30,000 and Rs 20,000 by what each victim lost; each victim's bank simulator records repayment. A second reference records recovery of the Rs 30,000 that moved on. The demo checks required references, not the validity of an underlying court document.
 
 ### How it works
 
@@ -295,4 +296,4 @@ If you edit on Windows and run in WSL, `tools/wsl-sync.sh` copies the working co
 
 ## Technical documentation
 
-See [the technical explanation](docs/technical-explanation.md) for the network architecture, identity and endorsement model, private data handling, and transaction validation and commit lifecycle. [Demo run results](docs/demo-run-results.md) summarize the four scripted scenarios; [Raju's demo guide](docs/raju-demo-guide.md) provides a presentation narrative.
+See the [plain-language scenario guide](docs/demo-scenarios-explained.md) to understand the participants, money flows, and demo output. [Demo run results](docs/demo-run-results.md) summarize the recorded outcomes; [Raju's demo guide](docs/raju-demo-guide.md) provides a presentation narrative. For the network architecture, identity and endorsement model, private data handling, and transaction validation and commit lifecycle, see [the technical explanation](docs/technical-explanation.md).

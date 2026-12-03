@@ -1,5 +1,7 @@
 # ClearChain Demo Guide: Raju's Story
 
+For a step-by-step explanation of all four demos and their output, see the [Demo Scenarios Explained](demo-scenarios-explained.md) guide.
+
 ## The idea in one sentence
 
 ClearChain is a shared coordination layer that helps banks and businesses agree on payment actions. It is a prototype built on Drunix—not a new bank, a UPI replacement, or a connection to live payment rails.
@@ -22,12 +24,12 @@ ClearChain proposes a shared way for participants to coordinate these situations
 | Raju | Merchant in the customer payment; supplier in the distributor's supply chain |
 | Distributor | Raju's buyer; can register and agree to an obligation to Raju |
 | Anchor buyer | Pays the distributor |
-| BANKA / BANKB | Simulated banks that debit or credit accounts |
+| BANKA / BANKB | Simulated banks; UPI and supplier endpoints record payment-status flags, while Demo 4 uses separate mock-account endpoints that change simulated balances |
 | Payment switch | Checks the payee bank's committed health flag and routes the request |
 | NPCI | Independent network-operator role in this prototype; corroborates health measurements and has a ledger view |
-| Sponsor Bank | Holds the aggregator's escrow and prefunded settlement float |
+| Sponsor Bank | Confirms logical escrow-credit status and records the settlement ledger's modeled float and payout |
 | Aggregator | Requests merchant payouts after escrow credit is confirmed |
-| Investigator | Works with the bank holding disputed funds on a legally supported fraud hold |
+| Investigator | Supplies required legal-provision and case-reference details for a hold; the demo does not validate the underlying legal document |
 
 Raju has two business roles in the story: he is a **merchant** when a customer pays him, and a **supplier** when the distributor owes him for components.
 
@@ -39,27 +41,29 @@ Raju has two business roles in the story: he is a **merchant** when a customer p
 Customer
   -> Payment switch checks Raju's bank flag
   -> BANKA/BANKB processes the simulated payment
-  -> Sponsor Bank confirms the aggregator's escrow credit
-  -> Aggregator requests a payout from its prefunded float
-  -> Sponsor Bank simulator pays Raju
-  -> Later settlement cycle repays the float from escrow
+  -> Sponsor Bank simulator records the logical escrow-credit status
+  -> Ledger records the payout allocation from its modeled float
+  -> Sponsor Bank simulator records the payout status
+  -> Later ledger cycle replenishes the modeled float
 ```
 
-The important gate is the Sponsor Bank's confirmation. A payment request or a `CONFIRMED` payment record alone does not mean Raju has received the merchant payout.
+The important gate is the Sponsor Bank's confirmation. `CONFIRMED` records the logical escrow-credit status; the ledger payout allocation and the Sponsor Bank simulator's payout flag are separate follow-up records. None represents a change to Raju's account balance in this prototype.
+
+For these UPI and payout endpoints, the simulator records per-payment flags and amounts; it does not change customer or merchant account balances. The float is ledger state, not a simulator bank deposit.
 
 | Status | Meaning |
 |---|---|
-| `DEBITED` | Payer debit recorded; escrow credit is not yet confirmed |
-| `CONFIRMED` | Payee/escrow credit confirmed; merchant payout may still be outstanding |
-| `PAID_OUT` | Merchant payout was recorded from the float |
-| `REIMBURSED` | A later settlement cycle repaid the float |
-| `REVERSED` | An unconfirmed payment was reversed under the configured deadline rules |
+| `DEBITED` | The ledger recorded the switch's report of a payer debit; escrow-credit status is not confirmed |
+| `CONFIRMED` | The Sponsor Bank identity confirmed the logical escrow-credit status; payout may still be outstanding |
+| `PAID_OUT` | The ledger committed a payout allocation; check the Sponsor Bank simulator's separate payout flag |
+| `REIMBURSED` | A ledger cycle restored the modeled float |
+| `REVERSED` | The ledger recorded the reversal; the payer-bank simulator separately records a reversal flag |
 
 ### If Raju's bank is degraded
 
-The switch checks Raju's bank **before debiting the customer**. It does not send the payment to a different bank: Raju's receiving bank is fixed. The configured response is to fail fast or hold and retry to that same bank.
+The switch checks Raju's bank **before requesting the payer-debit operation**. It does not send the payment to a different bank: Raju's receiving bank is fixed. The configured response is to fail fast or hold and retry to that same bank.
 
-The proposal's rare fallback is for a payment that was debited but never confirmed. An off-chain watcher monitors the deadline and asks the ledger to reverse it. The ledger checks the recorded timestamps and rules before committing a reversal.
+The proposal's fallback is for a payment with no confirmed payee credit. An off-chain watcher monitors the deadline and asks the ledger to reverse it. The ledger checks timestamps before committing; the payer-bank simulator then records a reversal flag. This prototype does not refund a real account balance.
 
 ## Flow 2: The distributor pays Raju
 
@@ -83,12 +87,12 @@ The demo checks that simulated supplier credits do not exceed the recorded buyer
 ```text
 Victim's bank files a complaint with originating payment references
 Participating banks trace the funds
-Investigator and holding bank approve a legally supported hold
+Investigator and holding bank submit a hold with the required legal provision and case reference
 Only eligible traced funds are restricted
 Recovery order allocates recovered funds among victims
 ```
 
-The goal is a hold on the disputed amount—not an automatic freeze of Raju's entire account. The contract requires a legal provision and case reference. If funds from several victims are mixed, the proposal calls for proportional recovery.
+The goal is a hold on the disputed amount—not an automatic freeze of Raju's entire account. The contract requires a legal provision and case reference but does not verify the underlying court document or decide whether the legal basis applies. If funds from several victims are mixed, the proposal calls for proportional recovery.
 
 The guided fraud scenario creates the complaints, transfers, holds, and recovery actions. The Fraud & Recovery work area presents the resulting operational evidence.
 
@@ -104,7 +108,7 @@ Drunix is the shared ledger platform; ClearChain supplies the business rules and
 
 ## A short presentation script
 
-> “Raju is both a merchant and a supplier. When a customer pays him, ClearChain checks the receiving bank's committed health flag and, after confirmed escrow credit, can pay him from a prefunded float. Separately, if the distributor has registered its obligation to Raju, the buyer's ledger release records the agreed split; the bank simulator records one buyer debit and bounded supplier credits, and the ledger marks obligations paid only after each supplier confirms. If fraud money is traced through Raju's account, the proposal is to hold only the eligible disputed funds with the required legal approval. This is a local prototype using simulated banks, not live UPI or customer-account transfers.”
+> “Raju is both a merchant and a supplier. In the merchant demo, the ledger records a payout allocation only after the Sponsor Bank confirms the logical escrow credit; the simulator records statuses but does not move customer balances. Separately, if the distributor has registered its obligation to Raju, the buyer's ledger release records the agreed split and supplier identities confirm simulator credits. If fraud money is traced through Raju's account, the demo uses mock account balances to show targeted holds and recovery. This is a local prototype, not live UPI or real bank funds.”
 
 ## Questions experts may ask
 
@@ -118,11 +122,11 @@ The beneficiary's bank is fixed. Sending the payment to another bank would not p
 
 ### “Why use a float?”
 
-The float bridges the time between confirmed escrow credit and the aggregator's normal settlement cycle. It advances funds only after confirmation, then is repaid from escrow later. The proposal describes this as a short-term funding cost; the prototype still needs adequate float and correct payout processing.
+The modeled float represents the funding bridge between confirmed escrow status and the aggregator's normal settlement cycle. In this prototype, funding, payout, and reimbursement update ledger state; they do not transfer real cash. The proposal describes the float as a short-term funding cost; a production implementation would need real funding and payout integrations.
 
 ### “Does `CONFIRMED` mean Raju has been paid?”
 
-No. It means the escrow credit was confirmed. `PAID_OUT` is the status that shows the merchant payout was recorded.
+No. It means the Sponsor Bank identity confirmed the logical escrow-credit status. `PAID_OUT` shows the ledger recorded a payout allocation; the separate simulator payout flag shows whether the local simulated payout handler completed.
 
 ### “Does this prove Section 43B(h) compliance or RBI compliance?”
 
@@ -139,7 +143,7 @@ No. The current demo uses local bank simulators and a Drunix network. It does no
 | Health-aware routing | Joint Switch/NPCI health evidence, pre-debit declines, recovery through probing, and switch-instance failover | The receiving bank stays fixed; failover selects a switch, not another bank |
 | Merchant settlement | Confirmed-credit payout, cross-switch duplicate rejection, 100 concurrent payments, deadline reversal, and settlement-file reconciliation | `CONFIRMED` means escrow credit was confirmed; `PAID_OUT` means the merchant payout was recorded |
 | Supplier payments | One committed release split, matching simulator debit and credits, and ledger confirmations from each supplier | These are simulator journal entries, not live transfers between customer accounts |
-| Fraud recovery | Transfer tracing, targeted legally supported holds, proportional recovery, and repayment confirmations | The hold and recovery affect simulated account state, not real bank balances |
+| Fraud recovery | Transfer tracing, targeted holds with required legal and case-reference fields, proportional recovery, and repayment confirmations | The contract checks required reference fields, not legal validity; the hold and recovery affect simulated account state, not real bank balances |
 
 ## Keep these distinctions clear
 

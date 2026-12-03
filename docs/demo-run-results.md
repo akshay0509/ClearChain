@@ -2,16 +2,20 @@
 
 The four scripted scenarios ran on an eight-organization Drunix network. All bank activity and account effects described here were simulated.
 
+For a step-by-step explanation of the participants, payment terms, and output statuses, see the [Demo Scenarios Explained](demo-scenarios-explained.md) guide.
+
+In Demos 1-3, UPI and supplier-payment endpoints record per-payment status flags; they do not change customer account balances. Merchant payouts and float funding/reimbursement are recorded in the settlement ledger and simulator journal, not as cash movements. Demo 4 uses separate mock-account endpoints that do change local simulated balances. None of these are real bank funds.
+
 | Pillar | Demonstrated outcome |
 |---|---|
 | Health-aware routing | Joint Switch/NPCI health evidence, committed degraded status, pre-debit declines, recovery through probing, and switch-instance failover. |
-| Merchant settlement | Confirmed-credit payout, duplicate RRN rejection across switches, 100 concurrent payments, deadline reversal, and a 101-row file-to-ledger reconciliation with no mismatches. |
+| Merchant settlement | Confirmed-credit ledger payout allocation, duplicate RRN rejection across switches, 100 concurrent payments, deadline reversal, and a 101-row file-to-ledger reconciliation with no mismatches. |
 | Supplier payments | One committed release split, matching simulator debit and supplier credits, private commercial terms, and `PAID` status after all credit confirmations. |
-| Fraud recovery | Traceable transfers, legally supported targeted holds, duplicate-hold rejection, proportional recovery, and a visible distinction between held and usable simulated funds. |
+| Fraud recovery | Traceable transfers, holds with required legal and case-reference fields, duplicate-hold rejection, proportional recovery, and a visible distinction between held and usable simulated funds. |
 
 ## 1. Health-aware routing
 
-The demo sent 2,600 payments at 20 per second while Bank B's simulated core was degraded. The Switch and NPCI committed the shared health state; both switches then declined explicit payments to Bank B before debiting Bank A. After the simulated bank was restored, the health state moved through `PROBING` to `HEALTHY`.
+The demo sent 2,600 payments at 20 per second while Bank B's simulated core was degraded. The Switch and NPCI committed the shared health state; both switches then declined explicit checks before issuing a Bank A debit request. After the simulated bank was restored, the health state moved through `PROBING` to `HEALTHY`.
 
 With the dashboard running, the demo also stopped one switch and verified selection of the other. The failover selected a switch instance; it did not change the payee bank.
 
@@ -23,16 +27,16 @@ Load outcomes:
 | Declined: degraded | 677 |
 | Declined: recovering | 300 |
 | Pending: payee confirmation missing | 43 |
-| Failed and reversed after payee rejection | 11 |
+| Failed and reversed after non-timeout error | 11 |
 | Payer bank did not debit | 2 |
 
-The load generator continues while Switch and NPCI collect evidence. During this detection window the old committed flag can still admit payments: in this run, 11 payee rejections were directly reversed by the switch and 43 timed-out payments remained pending without settlement reconciliation. After the `DEGRADED` flag reached both switch caches, the separate explicit checks verified pre-debit declines. Pillar 1 demonstrates eventual health-aware routing, not protection from every payment during detection.
+The load generator continues while Switch and NPCI collect evidence. During this detection window the old committed flag can still admit payments: in this run, 11 non-timeout payee-credit errors led the switch to record reversal statuses. The switch labels all non-timeout credit errors `PAYEE_BANK_REJECTED`; that label alone does not establish that a real bank explicitly rejected credit. A production integration must reconcile ambiguous results before reversing. Bank simulator totals show 1,621 Bank A debit records and 11 reversal records versus 1,567 Bank B credit records, leaving 43 debit records without a matching credit or reversal. The simulator records UPI payment status; these operations do not change customer account balances, and no real money moves. Pillar 1 runs with `-settlement=false` and no deadline watcher, so the 43 records remain unresolved in this run and are not paid to a merchant or sent to escrow. After the `DEGRADED` flag reached both switch caches, the separate explicit checks verified pre-debit declines. Pillar 1 demonstrates eventual health-aware routing, not protection from every payment during detection.
 
 ## 2. Merchant settlement
 
-A Rs 1,000 payment produced a Rs 976.40 merchant payout, with Rs 20.00 aggregator fee and Rs 3.60 GST. Replaying the RRN at the same switch and at the other switch was rejected without creating a second debit or settlement record.
+A Rs 1,000 payment produced a ledger-recorded payout allocation of Rs 976.40, with Rs 20.00 aggregator fee and Rs 3.60 GST. The Sponsor Bank simulator also recorded the payout flag and amount. Replaying the RRN at the same switch and at the other switch was rejected without creating a second debit or settlement record.
 
-All 100 concurrent payments completed successfully with 100 distinct payout records. A deliberately unconfirmed Rs 2,500 payment was reversed 46 seconds after debit, 14 seconds before its configured 60-second deadline. The float was not used for that payment. The settlement cycle restored the float to Rs 50,00,000.00.
+All 100 concurrent payments completed successfully with 100 distinct payout records. A deliberately unconfirmed Rs 2,500 payment received a ledger reversal 46 seconds after the recorded debit, 14 seconds before its configured 60-second deadline; the payer-bank simulator recorded the reversal status. No account balance changed. The modeled float was not used for that payment. The settlement cycle restored the ledger float to Rs 50,00,000.00.
 
 The operator settlement file contained 101 rows: the first merchant payout and the 100-payment burst. SQL reconciliation matched all 101 rows with no amount or bank differences, missing file rows, or unconfirmed file entries. It also reported 83 confirmed ledger payments not in the file and a reversal from before this demo run. The reconciliation script permits such extra ledger rows, so this run verifies the file entries but does not establish that the ledger was otherwise empty.
 
