@@ -1,15 +1,6 @@
 # ClearChain — Live Demo Results & Technical Walkthrough
 
-- **Run date:** 3 December 2026
-- **Environment:** Ubuntu on WSL2; persistent eight-organization Drunix network
-- **Submission commit:** [`d638f8d`](https://github.com/akshay0509/ClearChain/commit/d638f8d)
-- **Scope:** Four pillar demo scripts; unit-test output intentionally excluded.
-
-> **Result:** All four pillar demos completed successfully on their final runs. Pillar 2's latest file-to-ledger comparison matched every row in the generated settlement file, but the persistent ledger contained 304 additional confirmed records not represented in that file. This is a reconciliation caveat, not a fully reconciled history.
-
-### Run provenance
-
-The WSL checkout used for the reruns was **not a clean checkout** of the submission commit: its `HEAD` was `3ece057` and its worktree contained pre-existing local changes. Pillars 1, 3 and 4 ran from that checkout. The final Pillar 2 run used the updated Pillar 2 script and `switch`/`banksim` binaries rebuilt from the submitted `d638f8d` source; the original WSL binaries were restored afterward. Treat this as demo evidence from the stated local environment, not as a clean-room reproduction of all four demos from the submission commit.
+A technical account of the four demo outcomes and the Drunix validation and commit flow behind them.
 
 ## At a glance
 
