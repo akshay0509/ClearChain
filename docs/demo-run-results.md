@@ -1,205 +1,161 @@
-# ClearChain — Live Demo Results & Technical Walkthrough
+<div align="center">
 
-A technical account of the four demo outcomes and the Drunix validation and commit flow behind them.
+# CLEARCHAIN
+## LIVE DEMO RESULTS
 
-## At a glance
+**Four scenarios · Shared ledger · Simulated bank systems**
 
-| Demo | Final result | Evidence from the run |
-|---|---|---|
-| **1 · Health-aware routing** | **Passed** | 2,600 payments over 130 seconds; both switches declined explicit degraded-bank requests before debit; Bank B recovered through `PROBING`. |
-| **2 · Merchant settlement** | **Passed** | Cross-switch duplicate rejected; 100-payment burst completed; unconfirmed payment reversed within its deadline; float returned to Rs 50 lakh. |
-| **3 · Supplier payments** | **Passed** | One anchor payment released across three registered obligations; all three became `PAID` after bank confirmations. |
-| **4 · Fraud recovery** | **Passed** | Targeted holds left Rs 25,000 usable; Rs 50,000 recovered pro rata, followed by Rs 30,000 recovered from a second account; both orders completed. |
+</div>
 
-These are demonstrations using simulated banks and a local Drunix network—not live UPI payments, production bank accounts, or a production service.
+> **Overall:** All four demo scripts completed successfully. The results below are from the latest executions only.
 
-## 1. What the demos showed
+| HEALTH-AWARE ROUTING | MERCHANT SETTLEMENT | SUPPLIER PAYMENTS | FRAUD RECOVERY |
+|:---:|:---:|:---:|:---:|
+| **2,600 payments** | **100-payment burst** | **3 obligations paid** | **Rs 70,000 targeted hold** |
+| Decline before debit | Cross-switch duplicate rejected | One committed release | Rs 25,000 remained usable |
 
-### Pillar 1 — Health-aware, fail-fast routing
+## 01 · Health-aware routing
 
-The load generator sent **2,600 payments at 20 payments per second for 130 seconds** while Bank B's simulated behavior was degraded and then restored.
+**Scenario:** Send live traffic to Bank B, degrade its simulated core, observe and commit a shared health flag, then recover the bank through probing.
 
-- Switch 1 and Switch 2 each received an explicit test payment to Bank B after its committed flag became `DEGRADED`.
-- Both returned `DECLINED` with `PAYEE_BANK_DEGRADED` and `debited:false`. Bank A's simulator confirmed there was no debit for either request.
-- After Bank B was restored, the health state progressed through `PROBING` and returned to `HEALTHY`.
-- After the health-flag commit, each switch reported **0 ms cache lag** at the displayed precision.
-- Routing decision latency during this run: **4.313 µs p50**, **17.142 µs p99**, **158.706 µs maximum**.
+- The load generator sent **2,600 payments at 20 per second over 130 seconds**.
+- The degraded flag was committed and observed by the switches **7.1 seconds** after degradation began. Both switch caches reported **0 ms lag** after commit, at the displayed precision.
+- An explicit payment to Bank B through each switch returned `DECLINED / PAYEE_BANK_DEGRADED / debited:false`. Bank A's simulator confirmed no debit for either request.
+- After Bank B was restored, the health state moved through `PROBING` to `HEALTHY`.
+- Switch routing-decision latency: **4.419 µs p50**, **18.866 µs p99**, **231.862 µs maximum**.
 
-The traffic summary also included **41 `PENDING:PAYEE_BANK_NO_CONFIRMATION`** responses. Pillar 1 runs switches with settlement recording disabled; those ambiguous cases are not evidence of the fail-fast path and were not reversed by this demo. The deadline-watcher/reversal path is demonstrated separately in Pillar 2.
+| Load outcome | Count |
+|---|---:|
+| Success | 1,563 |
+| Declined: degraded | 669 |
+| Declined: recovering | 303 |
+| Pending: payee confirmation missing | 44 |
+| Failed and reversed after payee rejection | 18 |
+| Payer bank did not debit | 3 |
 
-**Not exercised in this run:** dashboard-driven automatic switch failover. The dashboard was not running, so the script reported that this optional check was unavailable.
+**Interpretation:** The explicit degraded-bank checks demonstrate the fail-fast path. The load run also included 44 pending/no-confirmation outcomes. Pillar 1 runs with settlement recording disabled, so this demo does not reconcile or reverse them; the watcher/reversal path is shown in Pillar 2. Dashboard-based automatic switch failover was not exercised because the dashboard was not running.
 
-### Pillar 2 — Merchant settlement
+## 02 · Merchant settlement
 
-The demo exercised a confirmed-escrow payout, duplicate handling, burst settlement, an unconfirmed payment, float reimbursement, and SQL reconciliation.
+**Scenario:** Confirm escrow credit, pay the merchant from float, reject duplicates, process a burst, reverse an unconfirmed payment, and compare the operator file with ledger state.
 
-- A **Rs 1,000** merchant payment produced a **Rs 976.40** payout: Rs 20.00 aggregator fee and Rs 3.60 GST. The observed escrow-confirmation-to-payout time was **2,676 ms**.
-- Replaying the same RRN at the original switch returned `DUPLICATE`. Replaying it at the other switch also returned `DUPLICATE`, reason `RRN_ALREADY_APPLIED_BY_BANK`, with `debited:false`.
-- **100 concurrent payments** all returned `SUCCESS`; responses completed in **392 ms**. All 100 distinct payouts were recorded, confirmed and paid out within **8.1 seconds** of the last switch response. Their merchant total was **Rs 9,813.98**.
-- Escrow-credit-to-payout latency for the burst: **5,854 ms median**, **7,621 ms p95**, **8,279 ms maximum**.
-- An unconfirmed Rs 2,500 payment was reversed **46 seconds after debit**, **14 seconds before** its configured 60-second deadline. It had not received a float advance.
+- A **Rs 1,000** payment produced a **Rs 976.40** merchant payout, plus Rs 20.00 aggregator fee and Rs 3.60 GST. The observed escrow-credit-to-payout time was **2,736 ms**.
+- Replaying its RRN at the same switch returned `DUPLICATE`. Replaying it at the other switch returned `DUPLICATE / RRN_ALREADY_APPLIED_BY_BANK / debited:false`.
+- **100 concurrent payments** all returned `SUCCESS`; responses completed in **251 ms**. All 100 distinct burst payouts were recorded, confirmed and paid within **5.8 seconds** of the last switch response.
+- Burst merchant payouts totalled **Rs 9,813.98**. Escrow-credit-to-payout time was **4,278 ms median**, **5,664 ms p95**, and **5,744 ms maximum**.
+- The deliberately unconfirmed **Rs 2,500** payment was reversed **46 seconds after debit**, 14 seconds before its configured 60-second deadline. The float was not used for this payment.
 - The settlement cycle restored the float to **Rs 50,00,000.00**.
 
-**Latest reconciliation output:**
+### Reconciliation from this execution
 
-| Comparison | Rows |
+The operator settlement file generated during this run contained **101 rows**: the first merchant payout plus the 100-payment burst.
+
+| File-to-ledger check | Result |
 |---|---:|
-| Generated settlement-file rows | 608 |
-| File rows matched to ledger | 608 |
-| File rows with amount/bank mismatch | 0 |
+| Rows in this run's settlement file | 101 |
+| Rows matched to ledger | 101 |
+| Amount or bank differences | 0 |
 | File rows missing from ledger | 0 |
-| Confirmed ledger rows absent from this file | **304** |
-| Unconfirmed ledger rows present in file | 0 |
+| Other confirmed ledger records not in this file | **1,013** |
 
-The first 608 rows all matched, but the additional 304 confirmed ledger rows mean the persistent ledger's complete history is **not fully reconciled** to this run's generated file.
+The network ledger was already populated and was not reset. Thus, every row generated by this run matched, but the file is not a full export of the persistent ledger's history. Do not describe the entire ledger as fully reconciled.
 
-### Pillar 3 — Multi-tier supplier payments
+## 03 · Multi-tier supplier payments
 
-Run `PO-1796243953` released a buyer payment of **Rs 10,00,000** across three pre-registered obligations:
+**Scenario:** Register the buyer and suppliers, agree downstream obligations, release the buyer payment once, then confirm each simulated bank credit.
 
-| Tier | Amount owed from above | Passed downstream | Credited to tier |
+For chain `PO-1796284170`, the buyer released **Rs 10,00,000**:
+
+| Tier | Owed from above | Registered downstream | Retained by tier |
 |---|---:|---:|---:|
 | Tier 1 | Rs 10,00,000 | Rs 6,00,000 | Rs 4,00,000 |
 | Tier 2 | Rs 6,00,000 | Rs 2,50,000 | Rs 3,50,000 |
-| Tier 3 | Rs 2,50,000 | Rs 0 | Rs 2,50,000 |
+| Tier 3 | Rs 2,50,000 | — | Rs 2,50,000 |
 
-The ledger committed the release instructions together. The simulator then recorded the buyer debit and supplier credits. Each supplier confirmed its credit; only then did all three obligations become `PAID`. A second release of the same chain was refused as a duplicate. The Switch's public SQL view found **zero** supply-chain rows containing amounts or invoice references.
+- Unauthorized actions were refused: a supplier could not open the buyer's chain, a tier could not commit more than it was owed, and only the tier above could approve its downstream obligation.
+- The buyer's release was committed as one ledger transaction. The bank simulator then recorded one buyer debit and three supplier credits.
+- Each supplier submitted a credit confirmation. All three obligations became `PAID` only after those confirmations.
+- A second release of the same chain was rejected as a duplicate.
+- Commercial amounts and invoice references were private: the Switch could see the public obligations but found **zero** public rows containing amounts or invoice references.
 
-This run demonstrates a three-tier example; the contract does not impose a three-tier product limit. The current demo identities and endorsement/private-collection setup determine which organizations can participate in this local scenario.
+## 04 · Targeted fraud recovery
 
-### Pillar 4 — Targeted fraud recovery
+**Scenario:** Trace two victims' funds through a mule account, hold only the eligible disputed funds, then distribute recovery.
 
-Run `1796243969` traced two victims' funds through a mule account and a second account.
+- Two complaints traced **Rs 60,000** and **Rs 40,000** into the mule account. Rs 30,000 had moved onward; the mule account also contained Rs 25,000 of the account holder's own money.
+- The demo refused holds without a legal provision or case reference, a hold exceeding funds still present, endorsement by the wrong bank, and an Investigator acting without the holding bank. An overlapping second complaint could not place a duplicate hold on the same funds.
+- Three targeted holds covered **Rs 70,000** across Bank B and Bank A. The mule account retained **Rs 25,000 usable**: a Rs 20,000 spend succeeded and a further Rs 10,000 was refused.
+- The first recovery order distributed **Rs 50,000** proportionally: Rs 30,000 to victim 1 and Rs 20,000 to victim 2. A second order recovered the Rs 30,000 moved onward.
+- Both orders reached `COMPLETE`. Bank B's fraud-hold tables contained **zero rows with either victim's name**.
 
-- Holds restricted **Rs 70,000** of disputed funds while leaving **Rs 25,000** usable in the mule account.
-- A Rs 20,000 spend from the usable balance succeeded; a further Rs 10,000 was refused.
-- The first order recovered **Rs 50,000** proportionally: Rs 30,000 for one victim and Rs 20,000 for the other.
-- A second order recovered the **Rs 30,000** transferred onward. Both recovery orders reached `COMPLETE`.
-- Bank B's fraud-hold tables contained **zero rows with either victim's name**.
+The final recovery was Rs 60,000 for victim 1 and Rs 20,000 for victim 2; victim 2's remaining Rs 20,000 loss was not recovered in this scenario. This is a simulator demonstration, not a real account freeze or reimbursement.
 
-These holds are represented by the contract and the bank simulator; they are not liens on real customer accounts.
+## How Drunix processes the actions
 
-## 2. How Drunix carries a transaction
-
-ClearChain uses a shared `mychannel` ledger on an eight-organization Drunix network. Each organization has its own Lite Peer, Committing Peer, Validation Service, YugabyteDB state database and KeyDB. A Raft ordering service sequences submitted transactions into blocks. Chaincode is written in Go and deployed only to the organizations that need to endorse or read it.
+ClearChain runs four Go chaincodes on a shared Drunix channel across eight organizations. Each organization has a Lite Peer, a Committing Peer, a Validation Service, and its own YugabyteDB-backed state. A Raft ordering service sequences endorsed transactions into blocks. Contract deployment restricts endorsement and private-data access to the participating organizations.
 
 <!-- mermaid-checked: every participant uses `participant Id as "Label"`, no \n in aliases/messages/notes, every alt/opt/loop closed by end, no `:` inside any alias -->
 ```mermaid
 sequenceDiagram
-    participant App as "ClearChain Service"
-    participant Lite as "Lite Peer"
-    participant CC as "Go Chaincode"
+    participant Service as "ClearChain Service"
+    participant Lite as "Endorsing Lite Peers"
+    participant Contract as "Go Chaincode"
     participant Orderer as "Raft Orderer"
-    participant VS as "Validation Service"
-    participant Commit as "Committing Peer"
-    participant DB as "YugabyteDB State"
-    participant Listener as "Event Listener"
+    participant Validator as "Validation Service"
+    participant Committer as "Committing Peer"
+    participant State as "YugabyteDB State"
+    participant Events as "Commit Event Listener"
 
-    App->>Lite: Propose transaction
-    Lite->>CC: Simulate contract call
-    CC-->>Lite: Read and write set
-    Lite-->>App: Endorsement response
-    App->>Orderer: Submit endorsed transaction
-    Orderer->>Commit: Deliver ordered block
-    Commit->>VS: Validate endorsement and read versions
-    VS-->>Commit: Mark transaction valid or invalid
-    Commit->>DB: Apply valid state changes
-    Commit-->>Listener: Publish commit event
-    Listener-->>App: Notify committed change
+    Service->>Lite: Propose transaction
+    Lite->>Contract: Simulate and check rules
+    Contract-->>Lite: Proposed read and write set
+    Lite-->>Service: Signed endorsements
+    Service->>Orderer: Submit endorsed transaction
+    Orderer->>Committer: Deliver ordered block
+    Committer->>Validator: Check policy and read versions
+    Validator-->>Committer: Mark valid or invalid
+    Committer->>State: Apply valid writes
+    Committer-->>Events: Publish committed event
+    Events-->>Service: Notify dependent service
 ```
 
-### Endorsement is not the same as commit
+### Proposal, endorsement, validation and commit
 
-1. **Proposal and simulation:** A service asks endorsing Lite Peers to execute a chaincode function against their current state. Chaincode checks the caller and business rules and returns a proposed read/write set. This execution does **not** yet change committed ledger state.
-2. **Endorsement:** Required peers sign the proposal result. The endorsement policy determines which organizations must sign; the chaincode also checks the caller's organization or registered party identity.
-3. **Ordering:** The client submits the endorsed transaction. The Raft orderer establishes transaction order and packages transactions into blocks. It orders transactions; it does not decide the business outcome by executing ClearChain chaincode.
-4. **Validation:** Drunix's validation path checks the required endorsements and whether the state read during simulation is still current. MVCC detects conflicting writes, such as two transactions based on the same earlier balance/state.
-5. **Commit:** Committing Peers record the block. Valid transactions update the organization's YugabyteDB-backed world state; invalid transactions do not apply their proposed writes. A successful proposal response alone is not proof of commit.
-6. **Events and views:** Commit events drive listeners such as switch flag caches and payout workers. Dashboard ledger views query the selected organization's database. A visible transaction ID/committed state is commit evidence; the dashboard does not present a proposal-by-proposal endorsement trace.
+1. **Proposal:** The client sends a function and arguments to the required Lite Peers. Chaincode runs against the peers' current state and checks identity, authorization and business rules. It returns a proposed read/write set; no committed state has changed yet.
+2. **Endorsement:** Each required organization signs the simulated result. The signed responses must agree. Chaincode caller checks and the deployed endorsement policy are complementary controls.
+3. **Ordering:** The client submits the endorsed transaction to the Raft orderer. The orderer establishes transaction order and assembles blocks; it does not execute the business rules.
+4. **Validation:** Committing Peers use Drunix's Validation Service to check required endorsements and state-version conflicts. MVCC detects conflicting updates; it is distinct from application-level duplicate detection by payment RRN.
+5. **Commit:** The block is recorded. Valid transactions update the organization's world state in YugabyteDB; invalid transactions do not apply their proposed writes. An endorsement or proposal response alone is not proof of commit.
+6. **Events and reads:** Commit events notify services such as switch flag caches and payout workers. Operational views read committed state from the selected organization's database. Transaction IDs and committed state are evidence of commit; the dashboard does not show a per-endorser trace.
 
-### Contract policies and privacy boundaries
+### Endorsement and privacy map
 
-| Contract | Deployed endorsement policy | Private data boundary |
+| Contract | Required organizations | What is private |
 |---|---|---|
-| `healthflag` | Switch **and** NPCI | Raw diagnostic observations are sent as transient input and stored in a collection shared by Switch and NPCI; the routing flag is shared. |
-| `settlement` | Aggregator **and** Sponsor Bank | Account references are hashed before they are written; settlement records are queryable by participating organizations. |
-| `supplychain` | Buyer **and** Bank A **and** Bank B | Amounts and invoice references are sent as transient input and stored in the supply-chain private collection. |
-| `fraudhold` | Investigator **and** an eligible bank | Case details are sent as transient input and stored in the collection for the relevant bank and Investigator. |
+| Health flag | Switch **and** NPCI | Raw observations are transient input stored in a Switch/NPCI collection; the shared routing flag is public to participants. |
+| Settlement | Aggregator **and** Sponsor Bank | Account references are hashed before ledger storage. |
+| Supply chain | Buyer **and** Bank A **and** Bank B | Amounts and invoice references are transient input stored in a private collection. |
+| Fraud hold | Investigator **and** eligible holding bank | Case details are transient input stored in the affected bank's private collection. |
 
-Transient input is passed to the endorsing peers for the current transaction rather than placed in the ordinary public transaction arguments. Chaincode writes sensitive values to the configured Private Data Collection; access depends on collection membership and the deployed collection configuration. Public state contains only the data needed for shared workflow/status where designed.
+Transient fields are not ordinary public transaction arguments. Endorsing peers receive them for processing, and chaincode writes sensitive values to the configured Private Data Collection. Collection membership governs which organizations can read those values.
 
-## 3. What each pillar does technically
+### What each contract enforces in the demo
 
-### Health observations to a routing decision
+- **Health flag:** Switch and NPCI independently submit recent observations. Chaincode checks both observations and transition rules before a switch proposes a change. Once committed, event listeners update local switch caches; routing reads the cache instead of waiting for a ledger query. The payee bank is fixed, so a degraded bank is declined before payer debit or held/retried against that same bank.
+- **Settlement:** A successful payer debit is followed by a payee/escrow credit. The sponsor bank confirms the credit on ledger; only then can the aggregator request a float payout. `PayoutMerchant` validates status, merchant and float, and records the payout split atomically. The bank adapter applies the simulated payout after commit; a later cycle reimburses the float. A watcher requests reversal for an unconfirmed payment, while chaincode checks the recorded deadline before committing it.
+- **Duplicate protection:** Each switch has local memory, so it cannot detect an RRN replay received by another switch. The bank simulator's idempotent debit response prevents a second debit, and the settlement contract independently rejects an RRN already recorded on ledger.
+- **Supply chain:** Each supplier registers its own downstream obligation; chaincode bounds it by the supplier's approved incoming amount and requires approval from the tier above. Release commits the split once. Simulator transfers and supplier confirmations happen afterward; obligations become `PAID` only after confirmation.
+- **Fraud recovery:** Chaincode validates legal basis, case reference, affected bank, eligible traced funds and duplicate/overlap holds. The endorsement policy requires the Investigator and an eligible bank. The simulator applies liens to show held versus usable balance; recovery allocations are confirmed back to the ledger.
 
-1. Switch and network-operator services measure transaction outcomes and latency independently.
-2. Each submits a private observation. `SubmitObservation` accepts only Switch/NPCI callers, validates the measurement fields, and writes the observation to the private collection.
-3. The Switch proposes a flag transition. For a `DEGRADED` or `HEALTHY` decision, chaincode requires fresh observations from both Switch and NPCI and checks configured sample/threshold rules. The policy also requires both organizations to endorse the transaction.
-4. The flag becomes authoritative only after validation and commit. A commit event updates each switch's local in-memory cache asynchronously.
-5. A payment uses that cache rather than querying the ledger on the latency-sensitive path. The payee bank is fixed: if degraded, the switch declines before asking the payer bank to debit, or follows the configured hold-and-retry mode to that same bank. It does not reroute to another bank.
-6. Recovery moves through a cool-down and `PROBING`; successful probe traffic from both observers is required before return to `HEALTHY`.
+## Resolved during this fresh execution
 
-### Payment, confirmation, payout and reversal
+- **Reconciliation command portability:** A clean clone exposed that the Pillar 2 script invoked `recon.sh` directly even though the file did not have its executable bit. The script now calls `bash ./recon.sh`, so reconciliation runs consistently from a normal checkout. The updated script passes shell syntax validation, and the Bash-invoked reconciliation completed.
+- **Cross-switch duplicate response:** The simulator previously encoded `idempotent` as a JSON string while the switch expected a boolean. The switch could report a second debit as a new success. The simulator now emits a JSON boolean, while the switch accepts both the boolean and legacy string. The fresh Pillar 2 run confirmed the other switch returned `DUPLICATE` with no second debit or settlement record.
 
-1. The switch validates the request and merchant, checks its local RRN cache and the payee-bank health flag.
-2. If admitted, the switch requests a payer debit through the operator hop. Only after a successful debit does it request the payee/escrow credit.
-3. A confirmed credit leads to a settlement record. A timeout after debit is recorded as pending; it is not treated as a successful merchant payout.
-4. The switch sends settlement records to an asynchronous in-memory worker. The worker submits `RecordPayment` keyed by RRN and retries temporary ledger errors. The chaincode rejects an RRN already in the ledger and stores only hashes of account references. **The service queue is in memory, not a durable queue across a process restart.**
-5. The Sponsor Bank confirms the escrow credit on ledger. The Aggregator then requests `PayoutMerchant`. Chaincode checks the payment is confirmed, verifies merchant setup and available float, calculates fee/GST/net, updates the float allocation and payment/payout records in one transaction.
-6. A bank-adapter worker observes the committed payout and instructs the sponsor-bank simulator to pay the merchant. A later settlement cycle reimburses the float from escrow.
-7. For an eligible debit with no confirmed credit, the off-chain watcher requests reversal near the deadline. The chaincode—not the watcher's local clock—checks the recorded on-ledger timestamps and reversal window before committing the reversal. No float was advanced for the reversed payment.
+## Demo boundaries
 
-### Why the cross-switch duplicate fix matters
-
-Each switch has its own in-memory `seen` map, so that map cannot protect a request replayed through another switch. The second switch must rely on the bank simulator's idempotent response before it reports a debit as new. Previously, the simulator returned `"idempotent":"true"` (a JSON string) while the switch decoded a boolean. The switch missed the duplicate signal and responded `SUCCESS`, even though the ledger later refused a duplicate RRN record.
-
-The submitted fix makes the simulator return a JSON boolean and lets the switch accept both the boolean and the legacy string. The final Pillar 2 rerun confirmed that the other switch returned `DUPLICATE`, reason `RRN_ALREADY_APPLIED_BY_BANK`, `debited:false`, with no second settlement record.
-
-### Supply-chain obligations and release
-
-Each action is signed through a registered participant identity. A supplier registers only its own downstream obligation; chaincode checks that the supplier has an approved upstream obligation and that total downstream commitments do not exceed what it is owed. Commercial terms are transient input stored privately. The tier above the debtor must approve the obligation.
-
-The buyer's release creates the ledger split atomically, but does not itself prove a bank transfer. The simulator performs the buyer debit and supplier credits; participants submit credit confirmations. Obligations become `PAID` only after the required confirmations. This separates ledger instructions from simulated bank-side effects.
-
-### Fraud trace, hold and recovery
-
-The demo submits complaints and transfer references, traces eligible funds, and requests a hold with a legal provision and case reference. Chaincode validates the caller, affected bank, available traced amount and duplicate/overlap conditions; the configured policy requires Investigator and an eligible bank endorsement. Private case fields are sent transiently and stored in the appropriate collection.
-
-After commit, the simulator applies a targeted lien so the demo can show held versus usable balance. A recovery order allocates recovery to victims in proportion to their eligible losses; bank-side credits are then confirmed back to the ledger. The simulator's account journal makes the effect visible, but does not connect to real accounts.
-
-## 4. Issues resolved during implementation and demo verification
-
-| Issue | Resolution / observed effect |
-|---|---|
-| Cross-switch replay could be reported as a fresh success because `idempotent` was encoded as a string but decoded as a boolean. | Simulator now emits a JSON boolean; the switch also accepts the legacy string. Final cross-switch replay returned `DUPLICATE` without another debit. |
-| Bank simulator treated gross escrow credit and smaller net merchant payout as conflicting amounts. | Payout amount is recorded separately from the original credit amount; mismatched duplicate payouts remain rejectable. |
-| Replayed reversal events could be processed after a simulator restart without a matching local debit. | Simulator checks for the corresponding debit before applying a refund; stale replay is skipped when there is no debit to reverse. |
-| A supplier credit to an account at the buyer's own bank was rejected. | Same-bank supplier credit is permitted while retaining bank and batch checks. |
-| Fraud demo attempted to spend from a shop account that had not been created. | Demo setup opens the account before spend/hold assertions. |
-| First Pillar 2 rerun used stale WSL `switch`/`banksim` binaries and failed the new duplicate assertion. | Rebuilt those two binaries from the submitted source and reran the updated Pillar 2 script; cross-switch duplicate assertion passed. Original WSL binaries were restored after the run. |
-| A subsequent Pillar 2 attempt began with the float below Rs 50 lakh after an earlier interrupted attempt. | The settlement cycle restored the float; the final successful run started and ended at Rs 50 lakh. |
-
-The route-registration issue in the dashboard was fixed earlier, but the dashboard and browser-based flows were **not** exercised in this four-demo rerun.
-
-## 5. Boundaries to state in a submission
-
-- **Persistent ledger reconciliation:** the final run matched all 608 rows in its generated file, but 304 confirmed rows remained outside that file. Do not describe the complete persistent ledger history as fully reconciled.
-- **Pillar 1 traffic:** the load summary counted 41 pending/no-confirmation outcomes. Pillar 1 has settlement recording disabled; Pillar 2 separately demonstrates the watcher reversal path.
-- **Dashboard:** no dashboard failover path, browser flow or dashboard smoke test was part of this rerun.
-- **Simulation:** bank debits, credits, account liens, payouts and customer activity are simulator records, not transactions on live payment rails.
-- **Security boundary:** organization selection in the dashboard is a data perspective, not user authentication. The local demo uses generated organization certificates; do not present it as production role-based access.
-- **Scale claim:** the 100-request burst is a concurrency demonstration. It is not a benchmark proving throughput growth from adding Lite Peers or Validation Services.
-- **Durability:** the switch's settlement-record retry queue is in memory; it is not a durable message queue across process failure.
-
-## 6. Reproduction commands
-
-With the network running, contracts deployed and services built, run from `services`:
-
-```bash
-./demo-pillar1.sh
-./demo-pillar2.sh
-./demo-pillar3.sh
-./demo-pillar4.sh
-```
-
-Pillar 1's optional automatic switch-failover section requires the dashboard to be running. Pillar 2 uses Docker to query the YugabyteDB container for burst and reconciliation evidence.
+- All bank operations and account balances are simulated; no live payment rails or customer accounts are involved.
+- Pillar 1 produced 44 pending/no-confirmation outcomes during load. Its settlement recorder was disabled, so those cases are not reconciled by that scenario.
+- Dashboard browser flows and automatic dashboard switch failover were not exercised in this run.
+- The 100-request burst is a concurrency demonstration, not a benchmark of throughput scaling when adding peers or Validation Services.
+- The switch's settlement retry queue is in memory; it is not durable across a process restart.

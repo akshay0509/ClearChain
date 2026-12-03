@@ -133,7 +133,7 @@ echo "float after the cycle: $(rs "$FLOAT3")"
 echo "float is back to where it started: the advance was a short-term funding cost, not a loss"
 
 say "7. Reconciliation against the operator's settlement file, in SQL"
-./recon.sh logs/npci-settlement.csv
+bash ./recon.sh logs/npci-settlement.csv
 
 say "Summary"
 echo "switch-1: $(curl -s localhost:9100/state | jq -c '{outcomes, settlement}')"
