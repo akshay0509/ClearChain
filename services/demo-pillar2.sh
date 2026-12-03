@@ -42,6 +42,8 @@ PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null; wait 2>/dev/null; }
 trap cleanup EXIT
 
+: > logs/npci-settlement.csv || fail "cannot reset settlement file"
+
 say "One-time setup: banks, merchants, the deadline rule and the float"
 ./bin/setup -tat "$TAT" -margin "$MARGIN" || fail "setup"
 

@@ -7,7 +7,7 @@
 
 </div>
 
-> **Overall:** All four demo scripts completed successfully. The results below are from the latest executions only.
+> **Overall:** All four demo scripts completed successfully on a freshly reset network. The results below are from the final clean pass.
 
 | HEALTH-AWARE ROUTING | MERCHANT SETTLEMENT | SUPPLIER PAYMENTS | FRAUD RECOVERY |
 |:---:|:---:|:---:|:---:|
@@ -18,31 +18,32 @@
 
 **Scenario:** Send live traffic to Bank B, degrade its simulated core, observe and commit a shared health flag, then recover the bank through probing.
 
-- The load generator sent **2,600 payments at 20 per second over 130 seconds**.
-- The degraded flag was committed and observed by the switches **7.1 seconds** after degradation began. Both switch caches reported **0 ms lag** after commit, at the displayed precision.
-- An explicit payment to Bank B through each switch returned `DECLINED / PAYEE_BANK_DEGRADED / debited:false`. Bank A's simulator confirmed no debit for either request.
+- The load generator sent **2,600 payments at 20 per second over 2 minutes 10 seconds**.
+- The degraded flag was committed and observed by the switches **6.5 seconds** after degradation began. Both switch caches reported **0 ms lag** after commit, at the displayed precision.
+- An explicit payment to Bank B through each switch returned `DECLINED / PAYEE_BANK_DEGRADED / debited:false`; neither request debited Bank A.
 - After Bank B was restored, the health state moved through `PROBING` to `HEALTHY`.
-- Switch routing-decision latency: **4.419 µs p50**, **18.866 µs p99**, **231.862 µs maximum**.
+- With the dashboard running, the demo stopped switch-1 and verified automatic selection of switch-2: the payment succeeded, was debited once, and still went to Bank B.
+- Switch routing-decision latency: **4.459 µs p50**, **18.181 µs p99**, **68.797 µs maximum** over 2,601 samples.
 
 | Load outcome | Count |
 |---|---:|
-| Success | 1,563 |
-| Declined: degraded | 669 |
-| Declined: recovering | 303 |
-| Pending: payee confirmation missing | 44 |
-| Failed and reversed after payee rejection | 18 |
-| Payer bank did not debit | 3 |
+| Success | 1,560 |
+| Declined: degraded | 681 |
+| Declined: recovering | 300 |
+| Pending: payee confirmation missing | 39 |
+| Failed and reversed after payee rejection | 15 |
+| Payer bank did not debit | 5 |
 
-**Interpretation:** The explicit degraded-bank checks demonstrate the fail-fast path. The load run also included 44 pending/no-confirmation outcomes. Pillar 1 runs with settlement recording disabled, so this demo does not reconcile or reverse them; the watcher/reversal path is shown in Pillar 2. Dashboard-based automatic switch failover was not exercised because the dashboard was not running.
+**Interpretation:** The explicit degraded-bank checks demonstrate the fail-fast path. The load run also included 39 pending/no-confirmation outcomes. Pillar 1 runs with settlement recording disabled, so this demo does not reconcile or reverse them; the watcher/reversal path is shown in Pillar 2.
 
 ## 02 · Merchant settlement
 
 **Scenario:** Confirm escrow credit, pay the merchant from float, reject duplicates, process a burst, reverse an unconfirmed payment, and compare the operator file with ledger state.
 
-- A **Rs 1,000** payment produced a **Rs 976.40** merchant payout, plus Rs 20.00 aggregator fee and Rs 3.60 GST. The observed escrow-credit-to-payout time was **2,736 ms**.
+- A **Rs 1,000** payment produced a **Rs 976.40** merchant payout, plus Rs 20.00 aggregator fee and Rs 3.60 GST. Escrow-credit-to-payout time was **6,651 ms median**, **8,508 ms p95**, and **8,555 ms maximum**.
 - Replaying its RRN at the same switch returned `DUPLICATE`. Replaying it at the other switch returned `DUPLICATE / RRN_ALREADY_APPLIED_BY_BANK / debited:false`.
-- **100 concurrent payments** all returned `SUCCESS`; responses completed in **251 ms**. All 100 distinct burst payouts were recorded, confirmed and paid within **5.8 seconds** of the last switch response.
-- Burst merchant payouts totalled **Rs 9,813.98**. Escrow-credit-to-payout time was **4,278 ms median**, **5,664 ms p95**, and **5,744 ms maximum**.
+- **100 concurrent payments** all returned `SUCCESS`. All 100 distinct burst payouts were recorded, confirmed and paid within **8.4 seconds** of the last switch response.
+- Burst merchant payouts totalled **Rs 9,813.98**.
 - The deliberately unconfirmed **Rs 2,500** payment was reversed **46 seconds after debit**, 14 seconds before its configured 60-second deadline. The float was not used for this payment.
 - The settlement cycle restored the float to **Rs 50,00,000.00**.
 
@@ -56,15 +57,16 @@ The operator settlement file generated during this run contained **101 rows**: t
 | Rows matched to ledger | 101 |
 | Amount or bank differences | 0 |
 | File rows missing from ledger | 0 |
-| Other confirmed ledger records not in this file | **1,013** |
+| Other confirmed ledger records not in this file | 0 |
+| File rows not yet confirmed on ledger | 0 |
 
-The network ledger was already populated and was not reset. Thus, every row generated by this run matched, but the file is not a full export of the persistent ledger's history. Do not describe the entire ledger as fully reconciled.
+The network ledger and this run's settlement file both started empty. All 101 rows matched the newly committed ledger state.
 
 ## 03 · Multi-tier supplier payments
 
 **Scenario:** Register the buyer and suppliers, agree downstream obligations, release the buyer payment once, then confirm each simulated bank credit.
 
-For chain `PO-1796284170`, the buyer released **Rs 10,00,000**:
+For chain `PO-1796286653`, the buyer released **Rs 10,00,000**:
 
 | Tier | Owed from above | Registered downstream | Retained by tier |
 |---|---:|---:|---:|
@@ -151,11 +153,12 @@ Transient fields are not ordinary public transaction arguments. Endorsing peers 
 
 - **Reconciliation command and failure handling:** A clean clone exposed that the Pillar 2 script invoked `recon.sh` directly even though the file did not have its executable bit. It now invokes the script through Bash and propagates reconciliation failures. Reconciliation also exits unsuccessfully if any settlement-file row is missing, mismatched, or unconfirmed on the ledger. The successful fresh run matched all 101 rows.
 - **Cross-switch duplicate response:** The simulator previously encoded `idempotent` as a JSON string while the switch expected a boolean. The switch could report a second debit as a new success. The simulator now emits a JSON boolean, while the switch accepts both the boolean and legacy string. The fresh Pillar 2 run confirmed the other switch returned `DUPLICATE` with no second debit or settlement record.
+- **Run-scoped settlement file:** The operator intentionally appends confirmed credits to its CSV. The Pillar 2 demo now clears its output file before starting, so reconciliation covers only that run. The final clean run produced 101 rows and matched all 101.
 
 ## Demo boundaries
 
 - All bank operations and account balances are simulated; no live payment rails or customer accounts are involved.
-- Pillar 1 produced 44 pending/no-confirmation outcomes during load. Its settlement recorder was disabled, so those cases are not reconciled by that scenario.
-- Dashboard browser flows and automatic dashboard switch failover were not exercised in this run.
+- Pillar 1 produced 39 pending/no-confirmation outcomes during load. Its settlement recorder was disabled, so those cases are not reconciled by that scenario.
+- The dashboard overview was inspected in a browser, and Pillar 1 exercised automatic switch failover. Other manual dashboard work-area flows were not exhaustively replayed.
 - The 100-request burst is a concurrency demonstration, not a benchmark of throughput scaling when adding peers or Validation Services.
 - The switch's settlement retry queue is in memory; it is not durable across a process restart.
