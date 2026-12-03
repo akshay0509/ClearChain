@@ -90,7 +90,7 @@ Recovery order allocates recovered funds among victims
 
 The goal is a hold on the disputed amount—not an automatic freeze of Raju's entire account. The contract requires a legal provision and case reference. If funds from several victims are mixed, the proposal calls for proportional recovery.
 
-**Demo limitation:** the current Fraud & Recovery page is evidence-only; it does not provide forms to initiate a complaint or hold.
+The guided fraud scenario creates the complaints, transfers, holds, and recovery actions. The Fraud & Recovery work area presents the resulting operational evidence.
 
 ## How Drunix fits
 
@@ -132,19 +132,14 @@ No. The prototype records payment and due-date evidence and demonstrates configu
 
 No. The current demo uses local bank simulators and a Drunix network. It does not connect to live UPI or move real money.
 
-## What the current demo has and has not shown
+## What the demo demonstrates
 
 | Proposal area | Current evidence | Be precise when presenting |
 |---|---|---|
-| Normal payment | BANKA → BANKB ₹500 reached `CONFIRMED` | A simulated bank-to-bank payment was recorded |
-| Merchant settlement | M001 ₹1,000 reached `PAID_OUT`; ₹976.40 paid, ₹20 fee, ₹3.60 GST | One successful simulated merchant payout was recorded |
-| Supplier chain | The chaincode records one split; the demo records a buyer debit and supplier credits in simulator journals, then confirms each credit | This is not a movement between account balances or a real bank transfer |
-| Large merchant payout | M001 ₹10,00,000 is `CONFIRMED` but has no payout record in the currently running version | Do not present this as a successful payout |
-| Health degradation | No complete degraded-bank flow was demonstrated in the operational UI | Do not claim the end-to-end degradation and recovery scenario was proven |
-| Fraud recovery | No complaint or hold was initiated from the operational UI | The page explains/displays the flow; it is not an end-to-end UI demonstration |
-| Load and scale | No evidence here of the proposal's 50–100 concurrent transaction or scale targets | Treat these as proposal targets, not demonstrated results |
-
-The large payout exposed a settlement limitation in the running version: the float is divided into 32 lanes, but the running contract required the merchant's full net payout to fit in one lane. A source change to allocate a payout across lanes has been made, but it has not been tested or deployed to the running network. The current `CONFIRMED` transaction will not become `PAID_OUT` just because source code changed.
+| Health-aware routing | Joint Switch/NPCI health evidence, pre-debit declines, recovery through probing, and switch-instance failover | The receiving bank stays fixed; failover selects a switch, not another bank |
+| Merchant settlement | Confirmed-credit payout, cross-switch duplicate rejection, 100 concurrent payments, deadline reversal, and settlement-file reconciliation | `CONFIRMED` means escrow credit was confirmed; `PAID_OUT` means the merchant payout was recorded |
+| Supplier payments | One committed release split, matching simulator debit and credits, and ledger confirmations from each supplier | These are simulator journal entries, not live transfers between customer accounts |
+| Fraud recovery | Transfer tracing, targeted legally supported holds, proportional recovery, and repayment confirmations | The hold and recovery affect simulated account state, not real bank balances |
 
 ## Keep these distinctions clear
 
@@ -152,4 +147,4 @@ The large payout exposed a settlement limitation in the running version: the flo
 - **Switch selection** chooses a switch instance; it does not change the payee bank.
 - **Escrow confirmation** is not the same as **merchant payout**.
 - **Ledger-recorded supplier credits** are not proof of actual bank transfers in this prototype.
-- Proposal estimates and targets are not measured results unless a corresponding test was run and recorded.
+- The demos exercise scripted scenarios; they are not production-scale benchmarks or regulatory certification.

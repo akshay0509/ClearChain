@@ -118,16 +118,12 @@ td:first-child { white-space: nowrap; }
   <a href="#p3">Pillar 3: supply chain</a>
   <a href="#p4">Pillar 4: fraud holds</a>
   <a href="#dash">The operations workbench</a>
-  <div class="grp">Tests</div>
-  <a href="#tests">How the unit tests work</a>
-  <a href="#testlist">All 69 unit tests</a>
   <a href="#glossary">Glossary</a>
 </nav>
 
 <main>
 <h1>ClearChain Code Walkthrough</h1>
 <p class="lede">Every step of the four demos, traced to the Go function that runs it and the smart-contract function that decides whether it is allowed. Written for someone new to Go and to blockchain.</p>
-<p class="small muted">Reflects the code as of 2 December 2026, including JayatheerthP's changes of 27 November (commit <code>13c4fea</code>): private health measurements, switch failover, and the operations workbench.</p>
 
 <h2 id="read">How to use this page</h2>
 <p>Each demo step below shows three things: what happens, which organisation does it, and the chain of functions that runs. Function names are colour-coded:</p>
@@ -210,7 +206,6 @@ td:first-child { white-space: nowrap; }
 <tr><td class="file">chaincode/settlement/contract.go</td><td>Pillar 2 contract: payments, float payouts, reversals</td><td>Switch, NPCI, Aggregator, Sponsor Bank</td></tr>
 <tr><td class="file">chaincode/supplychain/contract.go</td><td>Pillar 3 contract: multi-tier obligations</td><td>Buyer, Bank A, Bank B</td></tr>
 <tr><td class="file">chaincode/fraudhold/contract.go</td><td>Pillar 4 contract: complaints, tracing, holds, recovery</td><td>Bank A, Bank B, Sponsor Bank, Investigator</td></tr>
-<tr><td class="file">chaincode/*/contract_test.go</td><td>Unit tests for each contract</td><td>Your terminal (<code>go test</code>)</td></tr>
 <tr><td class="file">chaincode/*/main.go</td><td>Four lines that start the contract (<code>contractapi.NewChaincode</code>)</td><td>Peers</td></tr>
 <tr><td class="file">services/internal/fabric/</td><td>Connecting to a peer, retries, events</td><td>Used by every service</td></tr>
 <tr><td class="file">services/internal/health/</td><td>Measuring a bank from payments; the degraded rule</td><td>Switch and operator</td></tr>
@@ -220,7 +215,6 @@ td:first-child { white-space: nowrap; }
 <tr><td class="file">services/demo-pillar*.sh</td><td>The scripted demos</td><td>Ubuntu</td></tr>
 <tr><td class="file">services/cmd/dashboard/</td><td>The operations workbench: reads each org's database, sends test payments, changes bank behaviour, runs supply-chain actions and the Scenario lab</td><td>Ubuntu, port 8080</td></tr>
 <tr><td class="file">services/demo-present.sh</td><td>Starts the workbench for a presentation</td><td>Ubuntu</td></tr>
-<tr><td class="file">docs/WHAT_WAS_DONE.md</td><td>JayatheerthP's record of the project and their changes</td><td>Read it</td></tr>
 <tr><td class="file">clearchain-test-network/</td><td>Network: Docker compose files, channel config, shell scripts</td><td>Docker</td></tr>
 <tr><td class="file">tools/deploy-contracts.sh</td><td>Deploys all four contracts with their policies</td><td>Ubuntu</td></tr>
 </tbody></table></div>
@@ -411,7 +405,7 @@ td:first-child { white-space: nowrap; }
       <li>The payment is CONFIRMED. Without the Sponsor Bank's confirmation it refuses: "a payout needs the escrow credit to be confirmed first".</li>
       <li><code class="fn cc">split</code> works out the fee (2%), GST on the fee (18%) and the merchant's share, rounding down so the three always add up to the gross.</li>
       <li><code class="fn cc">laneFor</code> picks a float lane from the RRN. If that lane is short it tries the next. It deducts the merchant's share and writes <code>payout:RRN</code>.</li></ul></div>
-    <p>Two kinds of race are retried: two payouts hitting the same lane in one block (<code class="fn">Conflict</code>), and the Sponsor Bank's peer not yet having applied the confirmation the Aggregator's peer already saw. The second caused real failures in testing; the wait loop in <span class="file">cmd/aggregator/main.go</span> handles it.</p>
+    <p>Two kinds of race are retried: two payouts hitting the same lane in one block (<code class="fn">Conflict</code>), and a confirmation that has not yet appeared in the Aggregator's peer state. The wait loop in <span class="file">cmd/aggregator/main.go</span> handles the latter before requesting the payout.</p>
   </div></div>
 
   <div class="step"><div class="body">
@@ -641,7 +635,7 @@ td:first-child { white-space: nowrap; }
 
 <!-- ========================= DASHBOARD ========================= -->
 <h2 id="dash">The operations workbench</h2>
-<p>JayatheerthP turned the read-only dashboard into a workbench (commit <code>13c4fea</code>). It still reads everything from the ledger, and it can now also act: send test payments, change a simulated bank's behaviour, run supply-chain transactions and run the demo scripts. All of it is in <span class="file">services/cmd/dashboard/main.go</span> and the page <span class="file">services/cmd/dashboard/web/index.html</span>. Start it with <span class="file">services/demo-present.sh</span>.</p>
+<p>The dashboard is an operations workbench: it reads ledger state and can send test payments, change a simulated bank's behaviour, run supply-chain transactions and launch the demo scripts. Its implementation is in <span class="file">services/cmd/dashboard/main.go</span> and <span class="file">services/cmd/dashboard/web/index.html</span>. Start it with <span class="file">services/demo-present.sh</span>.</p>
 <p>Tabs: Overview, Payments, Health &amp; routing, Settlement, Supply chain, Fraud &amp; recovery, Scenario lab. Each is drawn by one function in the page: <code class="fn js">viewOverview</code>, <code class="fn js">viewPayments</code>, <code class="fn js">viewHealth</code>, <code class="fn js">viewSettlement</code>, <code class="fn js">viewSupply</code>, <code class="fn js">viewFraud</code> and <code class="fn js">viewPresentation</code>. <code class="fn js">refresh</code> reloads the active tab every 2 seconds.</p>
 
 <h3>Reading</h3>
@@ -688,124 +682,6 @@ td:first-child { white-space: nowrap; }
     <p>It runs one pillar's script, or all four in order, captures the output line by line (the last 500 lines), and shows it in the page. <code class="fn">presentation.stop</code> stops a run. The scripts start their own services, so nothing else may use those ports during a scenario.</p>
   </div></div>
 </div>
-
-<!-- ========================= TESTS ========================= -->
-<h2 id="tests">How the unit tests work</h2>
-<p>Unit tests check a contract's rules without a network. Run them with <code>go test ./...</code> in a contract's folder; each takes milliseconds.</p>
-<ul>
-  <li><b>A fake ledger.</b> Each test file defines <code>fakeStub</code>, a stand-in for the real ledger that keeps keys in a Go map. It implements just the methods the contract uses (<code>GetState</code>, <code>PutState</code>, <code>GetTxTimestamp</code>, <code>SetEvent</code>, private data, transient data).</li>
-  <li><b>A fake identity.</b> <code>fakeID</code> answers "which org signed this?" with whatever the test chooses.</li>
-  <li><b>Acting as an org.</b> <code>w.as("NPCIOrgMSP")</code> builds a transaction context signed by NPCI, so a test reads like a story: <code>w.cc.RegisterBank(w.as(OperatorMSP), "BANKB", ...)</code>.</li>
-  <li><b>Moving the clock.</b> <code>w.tick(30)</code> advances the transaction time by 30 seconds, for cool-downs and deadlines.</li>
-  <li><b>Expecting success or refusal.</b> <code>w.must(err)</code> fails the test on any error. <code>w.wantErr(err, "only a switch")</code> fails it unless the error contains that exact phrase, so a test proves the request was refused for the <i>right</i> reason.</li>
-  <li><b>The fraud-hold tests go one step further.</b> Their <code>tx</code> helper buffers writes until the function succeeds, exactly as the real ledger does (a transaction never reads its own writes). It also sets which org's peer is "running" the contract, so <code class="fn cc">endorsedBy</code> can be tested.</li>
-</ul>
-<p>The workbench's tests work differently: they start small fake web servers (<code>httptest</code>) in place of the switches and the bank simulator, and check what the dashboard sends to them and what it refuses.</p>
-<p>A test function's name starts with <code>Test</code>, takes <code>t *testing.T</code>, and fails by calling <code>t.Fatalf</code>. Here is a whole test:</p>
-<pre><code>func TestOnlySwitchMayPropose(t *testing.T) {
-    w := setup(t)                                   // register BANKB on a fresh fake ledger
-    w.observe("BANKB", 100, 30, 0, 4000)            // both observers saw a failing bank
-    for _, msp := range []string{"BankBOrgMSP", OperatorMSP, "AggregatorOrgMSP"} {
-        _, err := w.cc.ProposeFlag(w.as(msp), "BANKB", StatusDegraded, "x")
-        w.wantErr(err, "only a switch")             // everyone but a switch is refused
-    }
-}</code></pre>
-
-<h2 id="testlist">All 69 unit tests</h2>
-<h3>Health flags: <span class="file">chaincode/healthflag/contract_test.go</span> (13)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestClassify</code></td><td>The degraded rule: thresholds for timeouts, failures and latency, and too-small samples never count.</td></tr>
-<tr><td><code>TestRegisterBank</code></td><td>Only NPCI registers banks; IDs are validated; no double registration; a new bank starts HEALTHY and emits an event.</td></tr>
-<tr><td><code>TestObservationAccess</code></td><td>A bank cannot report on itself; unknown banks and impossible numbers are refused.</td></tr>
-<tr><td><code>TestObservationRequiresTransientInput</code></td><td>An observation sent without its transient measurement is refused.</td></tr>
-<tr><td><code>TestDegradeNeedsBothObservers</code></td><td>The switch alone cannot flag a bank; NPCI's disagreement overrules it; with agreement the flag changes and an event is emitted.</td></tr>
-<tr><td><code>TestOnlySwitchMayPropose</code></td><td>The bank, NPCI and other orgs cannot propose flags.</td></tr>
-<tr><td><code>TestStaleEvidenceRejected</code></td><td>Observations older than the freshness limit don't count.</td></tr>
-<tr><td><code>TestSwitchMustHaveItsOwnEvidence</code></td><td>A switch can't flag a bank its own numbers show as healthy.</td></tr>
-<tr><td><code>TestRecoveryCycle</code></td><td>DEGRADED → PROBING only after the cool-down → HEALTHY only with enough fresh, successful probe payments; the history records each step.</td></tr>
-<tr><td><code>TestFailedProbeGoesBackToDegraded</code></td><td>Probe payments that still fail send the bank back to DEGRADED.</td></tr>
-<tr><td><code>TestBankChoosesItsDegradedBehaviour</code></td><td>Only the bank sets fail-fast or hold-and-retry, and doing so doesn't change its status.</td></tr>
-<tr><td><code>TestConfig</code></td><td>Only NPCI sets thresholds; invalid or unknown settings are refused; unspecified settings keep their defaults.</td></tr>
-<tr><td><code>TestGetAllFlags</code></td><td>Reading all flags returns every bank, in order.</td></tr>
-</tbody></table></div>
-
-<h3>Settlement: <span class="file">chaincode/settlement/contract_test.go</span> (14)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestSplitAddsUp</code></td><td>Fee + GST + merchant share always equals the gross, and ₹1,000 splits as ₹20 + ₹3.60 + ₹976.40.</td></tr>
-<tr><td><code>TestDuplicateRRNRejected</code></td><td>A second record for the same RRN is refused, even with different details.</td></tr>
-<tr><td><code>TestRecordPaymentValidation</code></td><td>Only switches record; bad RRNs, zero amounts, raw account numbers, unknown banks or merchants, wrong escrow bank and future debit times are refused.</td></tr>
-<tr><td><code>TestDeadlineRunsFromEarliestTimestamp</code></td><td>A record that reaches the ledger late keeps the deadline from the actual debit.</td></tr>
-<tr><td><code>TestPayoutNeedsConfirmedEscrowCredit</code></td><td>No payout before confirmation; only the payee bank confirms; only the Aggregator pays out; the split and float movement are exact; no second payout.</td></tr>
-<tr><td><code>TestNonMerchantPaymentHasNoPayout</code></td><td>A payment not made to a merchant can't be paid out from the float.</td></tr>
-<tr><td><code>TestFloatExhausted</code></td><td>Only the Sponsor Bank funds the float; a repeated funding reference is refused; a payout larger than any lane is refused.</td></tr>
-<tr><td><code>TestPayoutFallsThroughToAnotherLane</code></td><td>If a payment's own lane is short, the next lane pays.</td></tr>
-<tr><td><code>TestReimburseFloat</code></td><td>The cycle repays exactly what was paid out; only the Sponsor Bank runs it; duplicates in the list, unknown payouts and repeated cycles are refused.</td></tr>
-<tr><td><code>TestAutoReversal</code></td><td>The pending list is right; only NPCI or a switch may request; too early is refused; in the window it reverses without touching the float; a reversed payment can't be confirmed or paid out.</td></tr>
-<tr><td><code>TestConfirmedPaymentCannotBeReversed</code></td><td>Once confirmed, a payment can't be auto-reversed, however late.</td></tr>
-<tr><td><code>TestLateReversalRecordsCompensation</code></td><td>Two days past the deadline records two days of compensation.</td></tr>
-<tr><td><code>TestConfigRules</code></td><td>Only NPCI sets the rule; invalid rules are refused; changing the rule doesn't move existing deadlines.</td></tr>
-<tr><td><code>TestMerchantRules</code></td><td>Only the Aggregator onboards; fee limits; escrow must be at the Sponsor Bank; raw account numbers and duplicates refused.</td></tr>
-</tbody></table></div>
-
-<h3>Supply chain: <span class="file">chaincode/supplychain/contract_test.go</span> (14)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestStatutoryDue</code></td><td>15 days with no agreement, the agreed period capped at 45, medium enterprises not covered.</td></tr>
-<tr><td><code>TestDeadlineFlag</code></td><td>OK, DUE_SOON, OVERDUE and NOT_COVERED at the right moments, including the exact day of the deadline.</td></tr>
-<tr><td><code>TestPartyRegistration</code></td><td>Buyers act through the Buyer org; Udyam format, size class and account hash are checked; one identity, one party.</td></tr>
-<tr><td><code>TestOnlyTheDebtorCanCommitItsOwnMoney</code></td><td>Suppliers can't open chains; unregistered identities are refused; a tier needs an approved place before passing money down; the buyer can't register for a supplier.</td></tr>
-<tr><td><code>TestDownstreamAmountsCannotOverflowTheParentObligation</code></td><td>Downstream amounts cannot overflow or exceed the amount owed to the supplier.</td></tr>
-<tr><td><code>TestApprovalComesFromTheTierAbove</code></td><td>Only the tier above approves, once; the buyer's own obligation needs no approval.</td></tr>
-<tr><td><code>TestCannotPassDownMoreThanOwed</code></td><td>Passing down more than is owed is refused, also across two suppliers; a party holds one place in a chain.</td></tr>
-<tr><td><code>TestChainSupportsMoreThanThreeSupplierTiers</code></td><td>A chain five suppliers deep registers and approves; zero-net transfers need no bank confirmation, while nonzero tiers confirm before completion.</td></tr>
-<tr><td><code>TestReleaseWaitsForEveryApprovedTierBankConfirmation</code></td><td>The split totals ₹10L; obligations remain unpaid until every nonzero credit is confirmed by its registered party identity; no second release.</td></tr>
-<tr><td><code>TestUnapprovedObligationIsLeftOut</code></td><td>An obligation nobody approved is excluded, and its money stays with the debtor.</td></tr>
-<tr><td><code>TestWithdraw</code></td><td>Only the debtor withdraws, only before approval, and the place becomes free again.</td></tr>
-<tr><td><code>TestLatePaymentIsRecorded</code></td><td>Paying after the statutory date records how many days late.</td></tr>
-<tr><td><code>TestDeadlineView</code></td><td>The view's flags, days and ordering; non-members see no amounts; paid obligations drop off.</td></tr>
-<tr><td><code>TestTermsArePrivate</code></td><td>Members read terms, outsiders are refused, and no public record carries an amount or invoice number.</td></tr>
-</tbody></table></div>
-
-<h3>Fraud holds: <span class="file">chaincode/fraudhold/contract_test.go</span> (12)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestProrata</code></td><td>The split by loss, capping, redistributing a capped share, and rounding paise so the total is exact.</td></tr>
-<tr><td><code>TestTrace</code></td><td>The trace shows each hop with what moved on and what can still be held.</td></tr>
-<tr><td><code>TestTransferRules</code></td><td>Only the receiving bank records; a first hop needs a citing complaint; hops must leave the right account; onward transfers carry only what was left.</td></tr>
-<tr><td><code>TestHoldNeedsLegalBasis</code></td><td>No provision, no case reference, an unaccepted provision or a mismatched case reference are each refused.</td></tr>
-<tr><td><code>TestHoldIsLimitedToTheDisputedAmount</code></td><td>Holds can't exceed what's still traceable or touch another victim's money; the full loss can be held across two banks.</td></tr>
-<tr><td><code>TestHoldEndorsedOnlyByHoldingBankAndInvestigator</code></td><td>Any other org's peer refuses to endorse; another bank can't request it; the Investigator's and the holding bank's peers both accept.</td></tr>
-<tr><td><code>TestDuplicateHoldFromAnIndependentComplaint</code></td><td>A second complaint citing the same payment is flagged, and its hold refused; the funds stay held once.</td></tr>
-<tr><td><code>TestReleaseHold</code></td><td>Only the Investigator releases, with a reason, once; the funds can then be held again.</td></tr>
-<tr><td><code>TestProRataRecoveryAndRepayment</code></td><td>The whole recovery: who may order it, limits, the 60:40 split, freed amount, two holds on one transfer, repayment by each victim's bank, completion, and a later hold on the money that moved on.</td></tr>
-<tr><td><code>TestComplaintRules</code></td><td>Only the victim's bank files, with the right endorsers, a case reference, cited payments and private details.</td></tr>
-<tr><td><code>TestCaseDetailsArePrivate</code></td><td>The Investigator and victim's bank read details; the mule's bank and others can't; no public record holds a name.</td></tr>
-<tr><td><code>TestProvisions</code></td><td>Only the Investigator sets the accepted provisions, and holds follow the list.</td></tr>
-</tbody></table></div>
-
-<h3>Health measurement: <span class="file">services/internal/health/health_test.go</span> (3)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestDegradedMatchesChaincodeThresholds</code></td><td>The switch's rule gives the same answers as the contract's for the same numbers.</td></tr>
-<tr><td><code>TestMeterWindowAndP95</code></td><td>Counting within a time window, the 95th-percentile time, and pruning old samples.</td></tr>
-<tr><td><code>TestTimeoutIsNotAlsoAFailure</code></td><td>A timed-out request counts once, as a timeout.</td></tr>
-</tbody></table></div>
-
-
-<h3>Workbench: <span class="file">services/cmd/dashboard/main_test.go</span> (14)</h3>
-<div class="tablewrap"><table><thead><tr><th>Test</th><th>What it proves</th></tr></thead><tbody>
-<tr><td><code>TestValidatePaymentRequest</code></td><td>A valid payment passes; a lower-case RRN, a zero amount and other bad fields are refused before anything is sent.</td></tr>
-<tr><td><code>TestSupplyWorkflowsValidateInputsBeforeSubmitting</code></td><td>Zero amounts, empty invoices and impossible dates are refused before reaching the ledger.</td></tr>
-<tr><td><code>TestSupplyIdentityPickerIsLimitedToConfiguredCertificates</code></td><td>Only the listed demo signers can be chosen; an administrator identity cannot.</td></tr>
-<tr><td><code>TestAvailableSupplyIdentitiesRequireCertificateAndKey</code></td><td>A signer shows as available only when both its certificate and its key exist.</td></tr>
-<tr><td><code>TestSupplyPartyRegistrationRejectsBankIdentityMismatch</code></td><td>A supplier must register through its own bank's certificate.</td></tr>
-<tr><td><code>TestValidSupplierPartyPassesRegistrationValidation</code></td><td>A correct supplier passes; a missing size class or a bad Udyam number does not.</td></tr>
-<tr><td><code>TestValidSupplierRegistrationContinuesToFabricSubmission</code></td><td>A correct registration gets past the checks and on to the ledger connection.</td></tr>
-<tr><td><code>TestSupplyActionsRejectRemoteRequests</code></td><td>A supply-chain action from another computer is refused.</td></tr>
-<tr><td><code>TestSubmitPaymentProxiesToSelectedSwitch</code></td><td>A payment goes to the switch the user chose, unchanged.</td></tr>
-<tr><td><code>TestSubmitPaymentAutomaticallyUsesFirstAvailableSwitch</code></td><td>Automatic mode skips a switch that is down and uses the next one.</td></tr>
-<tr><td><code>TestSubmitPaymentAutomaticRouteDoesNotSendWhenAllSwitchesAreDown</code></td><td>With every switch down, nothing is sent and the user is told.</td></tr>
-<tr><td><code>TestSetBankModeRejectsRemoteRequest</code></td><td>Changing a bank's behaviour from another computer is refused.</td></tr>
-<tr><td><code>TestSetBankModeUpdatesSimulator</code></td><td>The requested behaviour reaches the bank simulator for the right bank.</td></tr>
-<tr><td><code>TestLocalActionsRejectCrossOriginAndFormRequests</code></td><td>Requests from another website, or sent as a plain form, are refused.</td></tr>
-</tbody></table></div>
 
 <h2 id="glossary">Glossary</h2>
 <div class="tablewrap"><table><tbody>

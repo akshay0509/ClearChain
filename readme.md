@@ -39,8 +39,10 @@ services/
   demo-present.sh            Starts the workbench for a presentation
   recon.sh                   SQL reconciliation of the operator's settlement file against the ledger
 docs/
-  code-walkthrough.html      Every demo step traced to the functions that run it; all unit tests explained
-  WHAT_WAS_DONE.md           Record of the project and of the 27 November workbench changes
+  technical-explanation.md   Architecture and transaction lifecycle, including validation and commit
+  demo-run-results.md        Outcomes from the four scripted demos
+  raju-demo-guide.md         Presentation narrative and proposal context
+  code-walkthrough.html      Source-oriented walkthrough of the application flows
 tools/
   deploy-contracts.sh        Deploys all four contracts with their policies
   wsl-sync.sh                Copies a Windows working copy into WSL with Linux line endings
@@ -61,7 +63,7 @@ Eight organisations on one channel (`mychannel`) with a single Raft orderer:
 | 7 | Buyer | BuyerOrgMSP | 7651 | 7661 | 5439 |
 | 8 | Investigator | InvestigatorOrgMSP | 7751 | 7761 | 5440 |
 
-Each org runs a lite peer (endorses, runs chaincode), a committing peer (validates and commits), a validation service, its own YugabyteDB and its own KeyDB: 41 containers, plus one per installed chaincode. The whole network uses about 7.5 GB of memory.
+Each org runs a lite peer, a committing peer, a validation service, its own YugabyteDB and its own KeyDB. The network also runs the orderer and containers for installed chaincode.
 
 Each contract is installed only on the orgs that endorse or read it:
 
@@ -74,13 +76,13 @@ Each contract is installed only on the orgs that endorse or read it:
 
 Bank A and Bank B also issue certificates to the supply-chain suppliers (`User2` and `User3` under each bank), so suppliers sign their own transactions without running nodes.
 
-### Drunix behaviours the setup depends on
+### Drunix configuration
 
-- **Every org needs its own YugabyteDB.** Drunix creates a table per chaincode in each org's database. If two orgs share a database their committing peers collide creating it and crash.
-- **Commit events come from the committing peer.** Lite peers keep no ledger. Clients submit through the lite peer and subscribe to events through the committing peer.
-- **The block cut time is `ORDERER_GENERAL_DRUNIX_BLOCKCUTTIME`.** The upstream compose sets `ORDERER_GENERAL_BLOCKCUTTIME`, which Drunix does not read. ClearChain sets 0.5 s, which brings a commit from about 2.1 s down to about 0.6 s.
-- **The orderer's data must be on its volume.** The upstream compose put the orderer's ledger and Raft log inside the container, so recreating it lost the channel. ClearChain's compose keeps them on the volume.
-- **A contract's first use on an org can crash a peer.** Drunix creates a contract's table in an org's database the first time either of that org's peers needs it. If the lite peer and the committing peer do it at the same moment, the committing peer panics with `SQLSTATE 42710` and stops. `tools/deploy-contracts.sh` prevents this with a warm-up: straight after deploying, it reads once through each installing org's lite peer, one at a time, so every table exists before real traffic starts. It reports `warm-up: tables ready` for each contract. If a committing peer does stop (`docker ps -a` shows a `cp.` container as Exited), restart it with `docker start cp.<org>`; it catches up on the blocks it missed.
+- Each organization has a separate YugabyteDB for its committed state. Drunix creates state tables per contract in that database.
+- Services submit transactions through the Lite Peer and subscribe to chaincode events through the Committing Peer.
+- The orderer block-cut setting is `ORDERER_GENERAL_DRUNIX_BLOCKCUTTIME`; this network sets it to `0.5`.
+- The orderer's ledger and Raft data are kept on its persistent volume.
+- After deployment, `tools/deploy-contracts.sh` runs sequential read-only queries through each installing organization's Lite Peer to initialize the contract state tables before normal traffic.
 
 ## One-time setup
 
@@ -208,14 +210,6 @@ Start the network, deploy the contracts, and build `./bin` before using the appl
 ./bin/scdemo -release=false -banks ""
 ```
 
-### Unit tests
-
-69 tests: 52 on the four contracts, 3 on the switch's health measurement and 14 on the workbench. Each is explained in [docs/code-walkthrough.html](docs/code-walkthrough.html).
-
-```bash
-for m in chaincode/healthflag chaincode/settlement chaincode/supplychain chaincode/fraudhold services; do (cd ~/ClearChain/$m && go test ./...); done
-```
-
 ## Pillar 1: health-aware, fail-fast switch
 
 ### What the demo does
@@ -227,15 +221,6 @@ for m in chaincode/healthflag chaincode/settlement chaincode/supplychain chainco
 5. Shows how long each switch's cache took to pick up the committed flag.
 6. Sends one payment through each switch. Both decline it with `PAYEE_BANK_DEGRADED`, and the payer bank's own record shows it was never debited.
 7. Restores Bank B. After a 30-second cool-down the flag moves to `PROBING` and 1 in 20 payments is let through. Once enough of those succeed for both observers, the flag returns to `HEALTHY`.
-
-### Results from a reference run
-
-| Demo target | Result |
-|---|---|
-| Flag needs switch and operator to agree | Committed 6.1 s after the bank began to struggle |
-| Cache updates within about 1 s of commit | Both switches updated in the same millisecond as the commit |
-| Next payment fails fast, before any debit | Declined in under 1 ms on both switches; no debit at the payer bank |
-| Routing decision under 10 ms | Median 4.9 microseconds, worst 0.07 ms over 2,601 payments |
 
 ### How it works
 
@@ -260,18 +245,6 @@ Thresholds live on the ledger and only NPCI can change them.
 6. The stuck payment reaches its reversal window; the watcher asks; the contract checks its own timestamps and reverses it; the payer bank returns the money.
 7. The aggregator's settlement cycle repays the float from escrow.
 8. Reconciles NPCI's settlement file against the ledger with SQL (`recon.sh`).
-
-### Results from a reference run
-
-| Demo target | Result |
-|---|---|
-| Merchant paid within a few seconds of the escrow confirmation | 2.3 s from the escrow credit landing to the merchant being paid |
-| Payout only after a confirmed escrow credit | Refused while unconfirmed: "a payout needs the escrow credit to be confirmed first" |
-| Stuck payment auto-reversed before the deadline, no float advanced | Reversed 46 s after the debit, 14 s before the deadline; float untouched |
-| 50-100 concurrent payments, no duplicate processing | 100 at once: 100 payouts for 100 distinct RRNs; float fell by exactly their total |
-| Reconciliation is a SQL query | 101 of 101 settlement-file lines matched the ledger; 0 mismatches |
-
-Under the 100-payment burst, payouts took a median of about 4-8 s from confirmation, because each of a payment's three ledger steps waits for a block and payouts compete for float lanes (about 40 resubmissions per burst).
 
 ### How it works
 
@@ -298,15 +271,6 @@ Those names and three tiers are only the demo scenario. The contract has no thre
 7. The bank simulator records one buyer-bank debit, then the matching supplier-bank credits. Each credited supplier confirms using its registered identity; only after all confirmations does the ledger mark obligations `PAID`.
 8. A second release is refused.
 
-### Results from a reference run
-
-| Demo target | Result |
-|---|---|
-| Split and bank confirmations | One ledger instruction totals Rs 10 lakh; the simulator records a matching buyer debit and three supplier credits; obligations become `PAID` only after all confirmations |
-| Nobody commits another tier's money | 6 kinds of unauthorised action refused by the contract |
-| Live 43B(h) deadline view | Tier-3 flagged DUE_SOON with 2 days left; OVERDUE four days later; medium enterprise marked not covered |
-| Contract values private | Switch org's database: 0 rows mentioning an amount or invoice reference |
-
 ### How it works
 
 - **Suppliers are identities, not nodes.** Each supplier signs with its own certificate, issued under its bank. The contract binds each party to exactly one certificate.
@@ -329,17 +293,6 @@ Victim 1 (Bank A) pays a mule account at Bank B Rs 60,000; victim 2 (Sponsor Ban
 6. Bank B, which holds the mule account, is refused access to victim 1's details.
 7. A court order recovers Rs 50,000 from the mule account, split Rs 30,000 and Rs 20,000 by what each victim lost; each victim's bank confirms repayment. A second order recovers the Rs 30,000 that moved on.
 
-### Results from a reference run
-
-| Demo target | Result |
-|---|---|
-| Hold missing a legal provision or case reference rejected | Both refused by the contract |
-| Hold only the disputed amount | Rs 70,000 held of a Rs 95,000 balance; Rs 25,000 stayed usable |
-| Duplicate holds on the same funds detected | Second complaint flagged as overlapping; its hold refused as a duplicate |
-| Pro-rata split across victims | Rs 50,000 recovered, split Rs 30,000 / Rs 20,000; Rs 20,000 released to the holder |
-| Bank and investigator jointly endorse | Wrong bank's peer refused; Investigator alone failed the endorsement policy |
-| Case details private | Bank B's database: 0 rows mentioning either victim's name |
-
 ### How it works
 
 - **Tracing.** The receiving bank records each transfer. An onward transfer carries only as much of the victims' money as was still in the account.
@@ -350,15 +303,6 @@ Victim 1 (Bank A) pays a mule account at Bank B Rs 60,000; victim 2 (Sponsor Ban
 
 If you edit on Windows and run in WSL, `tools/wsl-sync.sh` copies the working copy at `/mnt/d/GIT/ClearChain` into `~/ClearChain`, converting line endings. Change the `SRC` path at the top if your checkout lives elsewhere.
 
-## What is still open
+## Technical documentation
 
-- **Scaling load test.** Throughput as lite peers and validation services are added is not measured. Each org currently runs one of each.
-- **Mutual TLS and Sparse Block Delivery.** Both are named in the proposal and not yet checked or configured.
-- **Hold-and-retry mode** is implemented and unit-tested but not shown in a live demo.
-
-Health measurements are private in the current chaincode. Earlier ledger data written before this change is not migrated; reset and redeploy the local demo network before presenting to ensure no historical public measurements remain.
-
-### Known gaps in the network scripts
-
-- `crypto-config/` under `clearchain-test-network` holds unused sample certificates and keys from upstream and can be deleted.
-- Database and KeyDB credentials are development defaults.
+See [the technical explanation](docs/technical-explanation.md) for the network architecture, identity and endorsement model, private data handling, and transaction validation and commit lifecycle. [Demo run results](docs/demo-run-results.md) summarize the four scripted scenarios; [Raju's demo guide](docs/raju-demo-guide.md) provides a presentation narrative.
