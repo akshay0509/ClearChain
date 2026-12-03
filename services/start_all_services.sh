@@ -27,6 +27,7 @@ commands=(
 )
 
 executables=(
+  ./bin/setup
   ./bin/banksim
   ./bin/operator
   ./bin/bankadapter
@@ -81,6 +82,12 @@ else
   exit 1
 fi
 
+printf 'Preparing ledger state before starting services...\n'
+if ! ./bin/setup; then
+  printf 'Cannot start services because ledger setup failed.\n' >&2
+  exit 1
+fi
+
 launch_service() {
   local title=$1
   local command=$2
@@ -118,4 +125,4 @@ for index in "${!services[@]}"; do
   printf 'Opened terminal for %s\n' "${services[$index]}"
 done
 
-printf '\nAll eight service terminals were requested. The network and contracts must already be running.\n'
+printf '\nAll eight service terminals were requested. Keep the network and contracts running.\n'

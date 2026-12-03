@@ -163,15 +163,9 @@ For normal operations, start all eight services in separate terminal windows:
 cd ~/ClearChain/services && bash ./start_all_services.sh
 ```
 
-The network and contracts must already be running, and the service ports must be free. This starts the bank simulator, operator, bank adapter, aggregator, watcher, both switches, and dashboard. Do not use it while a Scenario lab demo is running; those demos start and stop their own services.
+The network and contracts must already be running, and the service ports must be free. Before opening service terminals, this command runs the idempotent `./bin/setup` to register banks and merchants, configure the settlement deadline, and fund the demo float if needed. It then starts the bank simulator, operator, bank adapter, aggregator, watcher, both switches, and dashboard. Do not use it while a Scenario lab demo is running; those demos start and stop their own services.
 
-**4. Start the judge presentation** from `~/ClearChain/services`:
-
-```bash
-./demo-present.sh
-```
-
-Open `http://localhost:8080` if it does not open automatically. Use the operational work areas directly; open **Scenario lab** only when you want a guided simulation. It starts the existing scenario scripts, shows their live progress, and refreshes the corresponding application view. Do not start a pillar script separately while a scenario is running.
+**4. Open the dashboard** at `http://localhost:8080`. `start_all_services.sh` already starts it. Use the operational work areas directly; open **Scenario lab** only when you want a guided simulation. It starts the existing scenario scripts, shows their live progress, and refreshes the corresponding application view. Do not start a pillar script separately while a scenario is running.
 
 **5. Stop the network when finished.** This deletes the ledger and all generated certificates.
 
@@ -183,11 +177,7 @@ cd ~/ClearChain/clearchain-test-network && ./network.sh down
 
 The ClearChain application is an operations workbench for payments, health-aware routing, settlement, supply-chain obligations and fraud recovery. It opens on an operational overview; the **Scenario lab** is a separate, optional guided simulation. It reads committed state from the selected organization's YugabyteDB and live routing/bank-simulator state from their services.
 
-```bash
-cd ~/ClearChain/services && ./demo-present.sh
-```
-
-Then open http://localhost:8080. Live views refresh every two seconds.
+The dashboard is started by `start_all_services.sh`; open http://localhost:8080. If the backend services are already running individually, `./demo-present.sh` can start the dashboard by itself. Do not run it while the all-services launcher is already hosting the dashboard. Live views refresh every two seconds.
 
 - **Payments is interactive.** Submit a test payment through either running switch and inspect its routing decision, simulator debit/credit, committed Fabric transaction, payout or reversal. The form accepts rupees and sends integer paise to the simulator; no real bank rails are involved.
 - **Automatic switch selection is explicit.** The payment form can select the first responsive ClearChain switch. If that switch is unavailable before the request is sent, the next available switch is selected. This is switch-instance failover, not bank rerouting; a request is never replayed after an ambiguous response.
